@@ -1,0 +1,49 @@
+import 'package:flutter/services.dart';
+
+/// Native Android bridge via MethodChannel (zero external plugins needed).
+class PlatformBridge {
+  static const _channel = MethodChannel('agentx/platform');
+
+  static Future<void> saveState(String jsonData) async {
+    try {
+      await _channel.invokeMethod('saveState', {'data': jsonData});
+    } catch (_) {
+      // Safe fallback during widget tests
+    }
+  }
+
+  static Future<String?> loadState() async {
+    try {
+      return await _channel
+          .invokeMethod<String>('loadState')
+          .timeout(const Duration(seconds: 2), onTimeout: () => null);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> shareText({
+    required String title,
+    required String text,
+  }) async {
+    try {
+      await _channel.invokeMethod('shareText', {'title': title, 'text': text});
+    } catch (_) {}
+  }
+
+  static Future<void> addToCalendar({
+    required String title,
+    required String description,
+    int offsetHours = 12,
+    int durationMinutes = 45,
+  }) async {
+    try {
+      await _channel.invokeMethod('addToCalendar', {
+        'title': title,
+        'description': description,
+        'offsetHours': offsetHours,
+        'durationMinutes': durationMinutes,
+      });
+    } catch (_) {}
+  }
+}
