@@ -5,7 +5,10 @@
 
 ## Download APK
 
-Go to the [**Releases**](https://github.com/shyamprakash-techie/AgentX/releases/latest) page and download **`AgentX.apk`** directly to your Android device (Android 7.0+ / API 24+).
+Tap here to download **`AgentX.apk`** directly to your Android phone (Android 7.0+ / API 24–36, ~48 MB):
+
+- **[Download AgentX.apk](https://github.com/shyamprakash-techie/AgentX/raw/refs/heads/download/AgentX.apk)**
+- Release page: [AgentX v1.0.0](https://github.com/shyamprakash-techie/AgentX/releases/tag/v1.0.0)
 
 > Tip: When installing a sideloaded college project build, allow *"Install unknown apps"* for your browser/Files app if prompted, and tap **Install anyway** if Google Play Protect asks.
 
