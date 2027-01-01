@@ -90,6 +90,34 @@ class MissionCreateResult {
   });
 }
 
+class ProductivityInsights {
+  final int totalTasks;
+  final int completedTasks;
+  final int pendingTasks;
+  final int overdueTasks;
+  final int completionRate;
+  final int verifyPassRate;
+  final String peakWindow;
+  final String strongestType;
+  final String frictionType;
+  final String recommendation;
+  final String promptSummary;
+
+  const ProductivityInsights({
+    required this.totalTasks,
+    required this.completedTasks,
+    required this.pendingTasks,
+    required this.overdueTasks,
+    required this.completionRate,
+    required this.verifyPassRate,
+    required this.peakWindow,
+    required this.strongestType,
+    required this.frictionType,
+    required this.recommendation,
+    required this.promptSummary,
+  });
+}
+
 class _GeminiCallResult {
   final Map<String, dynamic>? plan;
   final String? modelUsed;
@@ -294,9 +322,349 @@ class AgentXEngine {
     return GeminiTestResult(ok: false, message: lastError);
   }
 
+  /// Generates polished, professional reminder notification copy using the
+  /// configured API key when available, with refined offline fallbacks.
+  static Future<({String title, String body})> generateCustomReminderCopy({
+    required String userName,
+    required String missionTitle,
+    required String taskTitle,
+    String taskDescription = '',
+    DateTime? dueAt,
+    String? geminiApiKey,
+  }) async {
+    final cleanName = userName.trim();
+    final fallback = _professionalFallbackReminder(
+      userName: cleanName,
+      missionTitle: missionTitle,
+      taskTitle: taskTitle,
+    );
+
+    final apiKey = (geminiApiKey ?? '').trim();
+    if (apiKey.isEmpty) return fallback;
+
+    final dueLabel = dueAt == null
+        ? 'the scheduled time'
+        : '${dueAt.hour.toString().padLeft(2, '0')}:${dueAt.minute.toString().padLeft(2, '0')}';
+
+    final prompt = '''
+Write one mobile push notification reminding a user that their scheduled task is due.
+Tone: polished, calm, motivating, executive assistant — professional, NOT slangy, NOT robotic, NO emojis.
+User name: ${cleanName.isEmpty ? 'there' : cleanName}
+Mission: $missionTitle
+Task: $taskTitle
+Details: ${taskDescription.isEmpty ? 'N/A' : taskDescription}
+Scheduled time: $dueLabel
+
+Return ONLY strict JSON with two keys:
+{"title": "<concise headline, max 42 chars>", "body": "<clear professional 1-sentence nudge referencing the task, max 115 chars>"}
+Never mention any AI model or vendor name.
+''';
+
+    final discovered = await _discoverModels(apiKey);
+    final candidates = <String>[
+      ..._preferredModels,
+      ...discovered.where((m) => !_preferredModels.contains(m)).take(2),
+    ];
+
+    for (final model in candidates) {
+      HttpClient? client;
+      try {
+        client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+        final uri = Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
+        );
+        final req = await client.postUrl(uri);
+        req.headers.contentType = ContentType.json;
+        req.headers.set('x-goog-api-key', apiKey);
+        req.write(jsonEncode({
+          'contents': [
+            {
+              'parts': [
+                {'text': prompt}
+              ]
+            }
+          ],
+          'generationConfig': {
+            'temperature': 0.5,
+            'maxOutputTokens': 120,
+            'responseMimeType': 'application/json',
+          },
+        }));
+        final resp = await req.close().timeout(const Duration(seconds: 8));
+        if (resp.statusCode == 401 || resp.statusCode == 403) {
+          return fallback;
+        }
+        if (resp.statusCode != 200) continue;
+        final bodyStr = await resp.transform(utf8.decoder).join();
+        final decoded = jsonDecode(bodyStr) as Map<String, dynamic>;
+        final candidatesJson = decoded['candidates'] as List<dynamic>? ?? [];
+        if (candidatesJson.isEmpty) continue;
+        final parts = ((candidatesJson.first as Map)['content'] as Map?)?['parts']
+                as List<dynamic>? ??
+            [];
+        if (parts.isEmpty) continue;
+        final rawText = (parts.first as Map)['text']?.toString() ?? '';
+        final cleaned = rawText
+            .replaceAll(RegExp(r'^```json\s*|\s*```$'), '')
+            .trim();
+        final parsed = jsonDecode(cleaned) as Map<String, dynamic>;
+        final t = (parsed['title']?.toString() ?? '').trim();
+        final b = (parsed['body']?.toString() ?? '').trim();
+        final safe = !t.toLowerCase().contains('gemini') &&
+            !b.toLowerCase().contains('gemini');
+        if (t.isNotEmpty && b.isNotEmpty && safe) {
+          return (
+            title: t.length > 52 ? t.substring(0, 52) : t,
+            body: b.length > 140 ? b.substring(0, 140) : b,
+          );
+        }
+      } catch (_) {
+        // Fall through cleanly to next model or professional local copy
+      } finally {
+        client?.close(force: true);
+      }
+    }
+    return fallback;
+  }
+
+  static ({String title, String body}) _professionalFallbackReminder({
+    required String userName,
+    required String missionTitle,
+    required String taskTitle,
+  }) {
+    final prefix = userName.isNotEmpty ? '$userName, ' : '';
+    final templates = <({String title, String body})>[
+      (
+        title: 'Scheduled Focus · $missionTitle',
+        body:
+            '${prefix}it is time to complete "$taskTitle". Stay on track with your plan.',
+      ),
+      (
+        title: 'Milestone Check-In · $missionTitle',
+        body:
+            '$prefix"$taskTitle" has reached its due time. Resume when ready to keep momentum.',
+      ),
+      (
+        title: 'Action Pending · $missionTitle',
+        body:
+            '${prefix}a brief session will finish "$taskTitle" and keep your schedule moving.',
+      ),
+    ];
+    final idx = (taskTitle.hashCode.abs()) % templates.length;
+    return templates[idx];
+  }
+
+  /// Extracts optional timeline, daily time, level, and focus hints from a spoken goal.
+  static ({
+    String goal,
+    int horizonDays,
+    int dailyMinutes,
+    String skillLevel,
+    String focusStyle,
+  }) parseVoiceGoal(String spoken) {
+    final text = spoken.trim();
+    final lower = text.toLowerCase();
+
+    int days = 3;
+    final dayMatch = RegExp(r'\b(\d{1,2})\s*(day|days)\b').firstMatch(lower);
+    final weekMatch = RegExp(r'\b(\d{1,2})\s*(week|weeks)\b').firstMatch(lower);
+    if (dayMatch != null) {
+      days = (int.tryParse(dayMatch.group(1)!) ?? 3).clamp(1, 14);
+    } else if (weekMatch != null) {
+      days = ((int.tryParse(weekMatch.group(1)!) ?? 1) * 7).clamp(1, 14);
+    } else if (lower.contains('tomorrow') || lower.contains('today')) {
+      days = 1;
+    }
+
+    int dailyMinutes = 90;
+    final minMatch =
+        RegExp(r'\b(\d{2,3})\s*(min|mins|minute|minutes)\b').firstMatch(lower);
+    final hrMatch =
+        RegExp(r'\b(\d(?:\.\d)?)\s*(hr|hrs|hour|hours)\b').firstMatch(lower);
+    if (minMatch != null) {
+      dailyMinutes = (int.tryParse(minMatch.group(1)!) ?? 60).clamp(30, 180);
+    } else if (hrMatch != null) {
+      final hrs = double.tryParse(hrMatch.group(1)!) ?? 1.5;
+      dailyMinutes = (hrs * 60).round().clamp(30, 180);
+    }
+
+    String level = 'Intermediate';
+    if (lower.contains('beginner') ||
+        lower.contains('scratch') ||
+        lower.contains('basic') ||
+        lower.contains('new to')) {
+      level = 'Beginner';
+    } else if (lower.contains('advanced') ||
+        lower.contains('expert') ||
+        lower.contains('master')) {
+      level = 'Advanced';
+    }
+
+    String focus = 'Hands-on Practice';
+    if (lower.contains('exam') ||
+        lower.contains('test') ||
+        lower.contains('quiz') ||
+        lower.contains('viva')) {
+      focus = 'Exam Prep';
+    } else if (lower.contains('quick') ||
+        lower.contains('crash') ||
+        lower.contains('fast')) {
+      focus = 'Fast Basics';
+    } else if (lower.contains('deep') || lower.contains('mastery')) {
+      focus = 'Deep Mastery';
+    }
+
+    return (
+      goal: text,
+      horizonDays: days,
+      dailyMinutes: dailyMinutes,
+      skillLevel: level,
+      focusStyle: focus,
+    );
+  }
+
+  /// Analyzes local mission history to surface daily productivity patterns
+  /// and feed personalized context into future AI-generated plans.
+  static ProductivityInsights analyzeProductivity(List<Mission> missions) {
+    int total = 0;
+    int completed = 0;
+    int pending = 0;
+    int overdue = 0;
+    int attemptedChecks = 0;
+    int passedChecks = 0;
+
+    final typeDone = <String, int>{};
+    final typeFriction = <String, int>{};
+    final windowHits = <String, int>{
+      'Morning (5–11 AM)': 0,
+      'Afternoon (12–4 PM)': 0,
+      'Evening (5–8 PM)': 0,
+      'Night (9 PM–4 AM)': 0,
+    };
+
+    for (final m in missions) {
+      for (final t in m.tasks) {
+        total++;
+        final label = toolShortLabel(t.toolName);
+        if (t.status == 'verified') {
+          completed++;
+          typeDone[label] = (typeDone[label] ?? 0) + 1;
+        } else {
+          pending++;
+          if (t.isOverdue) {
+            overdue++;
+            typeFriction[label] = (typeFriction[label] ?? 0) + 1;
+          }
+        }
+        if (t.status == 'failed' || t.attempts > 1) {
+          typeFriction[label] = (typeFriction[label] ?? 0) + 1;
+        }
+        if (t.verification != null) {
+          attemptedChecks++;
+          if (t.verification!.verified) passedChecks++;
+        }
+      }
+      for (final log in m.logs) {
+        if (log.stage != 'EXECUTE' && log.stage != 'VERIFY') continue;
+        if (log.level != 'success') continue;
+        final parts = log.timestamp.split(':');
+        final hour = parts.isNotEmpty ? int.tryParse(parts.first) : null;
+        if (hour == null) continue;
+        if (hour >= 5 && hour <= 11) {
+          windowHits['Morning (5–11 AM)'] =
+              (windowHits['Morning (5–11 AM)'] ?? 0) + 1;
+        } else if (hour >= 12 && hour <= 16) {
+          windowHits['Afternoon (12–4 PM)'] =
+              (windowHits['Afternoon (12–4 PM)'] ?? 0) + 1;
+        } else if (hour >= 17 && hour <= 20) {
+          windowHits['Evening (5–8 PM)'] =
+              (windowHits['Evening (5–8 PM)'] ?? 0) + 1;
+        } else {
+          windowHits['Night (9 PM–4 AM)'] =
+              (windowHits['Night (9 PM–4 AM)'] ?? 0) + 1;
+        }
+      }
+    }
+
+    String bestWindow = 'Building data';
+    int bestWindowCount = 0;
+    windowHits.forEach((k, v) {
+      if (v > bestWindowCount) {
+        bestWindowCount = v;
+        bestWindow = k;
+      }
+    });
+
+    String strongestType = 'Balanced';
+    int maxDone = 0;
+    typeDone.forEach((k, v) {
+      if (v > maxDone) {
+        maxDone = v;
+        strongestType = k;
+      }
+    });
+
+    String frictionType = 'None detected';
+    int maxFriction = 0;
+    typeFriction.forEach((k, v) {
+      if (v > maxFriction) {
+        maxFriction = v;
+        frictionType = k;
+      }
+    });
+
+    final completionRate = total == 0 ? 0 : ((completed / total) * 100).round();
+    final verifyPassRate =
+        attemptedChecks == 0 ? 0 : ((passedChecks / attemptedChecks) * 100).round();
+
+    String recommendation;
+    if (total == 0) {
+      recommendation =
+          'Start your first mission so AgentX can learn your best focus window and task rhythm.';
+    } else if (overdue > 0) {
+      recommendation =
+          'You have $overdue overdue task${overdue == 1 ? "" : "s"}. Schedule shorter blocks during $bestWindow to clear backlog quickly.';
+    } else if (frictionType != 'None detected') {
+      recommendation =
+          '$frictionType steps take more retries. Break them into smaller 25–30 min checkpoints in future plans.';
+    } else if (completionRate >= 75) {
+      recommendation =
+          'Strong momentum ($completionRate% complete). You perform best on $strongestType tasks — keep primary sessions in $bestWindow.';
+    } else if (completed > 0) {
+      recommendation =
+          'Consistent start! Prioritizing high-impact $strongestType steps during $bestWindow can boost daily completion.';
+    } else {
+      recommendation =
+          'Complete a couple of tasks and AgentX will tailor future schedules around your strongest time of day.';
+    }
+
+    final promptSummary = total == 0
+        ? ''
+        : 'Historical habits: $completionRate% completion rate, peak window "$bestWindow", strongest task type "$strongestType", friction type "$frictionType", overdue count $overdue.';
+
+    return ProductivityInsights(
+      totalTasks: total,
+      completedTasks: completed,
+      pendingTasks: pending,
+      overdueTasks: overdue,
+      completionRate: completionRate,
+      verifyPassRate: verifyPassRate,
+      peakWindow: bestWindow,
+      strongestType: strongestType,
+      frictionType: frictionType,
+      recommendation: recommendation,
+      promptSummary: promptSummary,
+    );
+  }
+
   static Future<MissionCreateResult> createMissionWithFeedback({
     required String goal,
     required int horizonDays,
+    int dailyMinutes = 90,
+    String skillLevel = 'Intermediate',
+    String focusStyle = 'Hands-on Practice',
+    String extraContext = '',
+    String userPatternSummary = '',
     int? failOnTaskOrder,
     String? geminiApiKey,
   }) async {
@@ -306,19 +674,36 @@ class AgentXEngine {
     String? modelUsed;
     String? notice;
 
+    final cleanContext = extraContext.trim();
     final key = (geminiApiKey ?? '').trim();
     if (key.isNotEmpty) {
-      final gem = await _callGeminiPlanner(goal, horizonDays, key);
+      final gem = await _callGeminiPlanner(
+        goal,
+        horizonDays,
+        key,
+        dailyMinutes: dailyMinutes,
+        skillLevel: skillLevel,
+        focusStyle: focusStyle,
+        extraContext: cleanContext,
+        userPatternSummary: userPatternSummary.trim(),
+      );
       if (gem.plan != null) {
         plan = gem.plan;
         plannerMode = 'gemini';
         modelUsed = gem.modelUsed;
-        notice = 'Your plan is ready.';
+        notice = 'Your tailored plan is ready.';
       } else {
         notice = 'Could not create custom plan (${gem.error ?? "connection error"}) — built an offline plan instead.';
       }
     }
-    plan ??= _smartLocalPlanner(goal, horizonDays);
+    plan ??= _smartLocalPlanner(
+      goal,
+      horizonDays,
+      dailyMinutes: dailyMinutes,
+      skillLevel: skillLevel,
+      focusStyle: focusStyle,
+      extraContext: cleanContext,
+    );
 
     sw.stop();
     final elapsed = max(18, sw.elapsedMilliseconds);
@@ -354,6 +739,10 @@ class AgentXEngine {
       );
     }
 
+    final detailSummary =
+        '$horizonDays day${horizonDays == 1 ? "" : "s"}, ~$dailyMinutes min/day, $skillLevel, $focusStyle'
+        '${cleanContext.isNotEmpty ? " — Notes: $cleanContext" : ""}';
+
     final logs = <ExecutionLog>[
       ExecutionLog(
         id: _uid('log'),
@@ -361,9 +750,7 @@ class AgentXEngine {
         missionTitle: title,
         stage: 'PLAN',
         level: 'success',
-        message: plannerMode == 'gemini'
-            ? 'Created ${tasks.length} tailored steps for your goal.'
-            : 'Created ${tasks.length} steps for your goal.',
+        message: 'Created ${tasks.length} tailored steps for your goal.',
         durationMs: elapsed,
         timestamp: _shortTime(),
       ),
@@ -384,7 +771,7 @@ class AgentXEngine {
         missionTitle: title,
         stage: 'UNDERSTAND',
         level: 'info',
-        message: 'Goal understood: "$goal" ($horizonDays day${horizonDays == 1 ? "" : "s"}).',
+        message: 'Goal understood: "$goal" ($detailSummary).',
         durationMs: max(8, elapsed ~/ 3),
         timestamp: _shortTime(),
       ),
@@ -414,12 +801,20 @@ class AgentXEngine {
   static Future<Mission> createMission({
     required String goal,
     required int horizonDays,
+    int dailyMinutes = 90,
+    String skillLevel = 'Intermediate',
+    String focusStyle = 'Hands-on Practice',
+    String extraContext = '',
     int? failOnTaskOrder,
     String? geminiApiKey,
   }) async {
     final res = await createMissionWithFeedback(
       goal: goal,
       horizonDays: horizonDays,
+      dailyMinutes: dailyMinutes,
+      skillLevel: skillLevel,
+      focusStyle: focusStyle,
+      extraContext: extraContext,
       failOnTaskOrder: failOnTaskOrder,
       geminiApiKey: geminiApiKey,
     );
@@ -450,14 +845,33 @@ class AgentXEngine {
   static Future<_GeminiCallResult> _callGeminiPlanner(
     String goal,
     int horizonDays,
-    String apiKey,
-  ) async {
+    String apiKey, {
+    int dailyMinutes = 90,
+    String skillLevel = 'Intermediate',
+    String focusStyle = 'Hands-on Practice',
+    String extraContext = '',
+    String userPatternSummary = '',
+  }) async {
     final allowed = registeredTools.map((t) => t.name).toList();
+    final extraLine = extraContext.isNotEmpty
+        ? '- Extra context / topics / weak areas / constraints: "$extraContext"'
+        : '- Extra context: None provided';
+    final patternLine = userPatternSummary.isNotEmpty
+        ? '- Observed user productivity pattern (adapt time slots & pacing accordingly): $userPatternSummary'
+        : '';
     final prompt = '''
-You are AgentX, a helpful task planning assistant for students and everyday goals.
-Create a practical, specific, step-by-step plan of 5 to 6 tasks spread across $horizonDays day(s) for this exact goal:
+You are AgentX, an expert task planning assistant for students and everyday goals.
+Create a deeply practical, specific, step-by-step plan of 5 to 6 tasks spread across $horizonDays day(s) for this goal:
 
 "$goal"
+
+User profile & preferences (TAILOR EVERY TIME BLOCK, NOTE, CHECKLIST, AND QUIZ TO THESE):
+- Timeline: $horizonDays day(s)
+- Daily time available: ~$dailyMinutes minutes per day (make sure schedule blocks add up to roughly $dailyMinutes minutes!)
+- Current level: $skillLevel
+- Focus style: $focusStyle
+$extraLine
+$patternLine
 
 Use ONLY these exact toolName values:
 $allowed
@@ -482,14 +896,14 @@ Return ONLY valid JSON (no markdown fences, no commentary) matching this exact s
 }
 
 Exact toolParams schema for each toolName:
-- "create_study_schedule": {"blocks": [{"slot": "09:00 - 10:30", "focus": "...", "min": 90}, ... (2 to 4 blocks)]}
+- "create_study_schedule": {"blocks": [{"slot": "09:00 - 10:30", "focus": "...", "min": 90}, ... (2 to 4 blocks matching ~$dailyMinutes min/day)]}
 - "save_notes_summary": {"topic": "...", "points": ["concise bullet 1", "bullet 2", "bullet 3", "bullet 4"], "code": "optional short snippet or empty string"}
 - "create_task_checklist": {"items": [{"text": "action item", "priority": "high"}, {"text": "...", "priority": "medium"}, ... (3 to 5 items)]}
 - "schedule_reminder": {"offsetHours": 18, "durationMinutes": 45}
-- "generate_practice_quiz": {"questions": [{"id": "q1", "prompt": "question tailored to the goal", "options": ["opt A", "opt B", "opt C", "opt D"], "answerIndex": 0, "explanation": "short explanation"}, ... (3 questions)]}
+- "generate_practice_quiz": {"questions": [{"id": "q1", "prompt": "question tailored to $skillLevel level", "options": ["opt A", "opt B", "opt C", "opt D"], "answerIndex": 0, "explanation": "short explanation"}, ... (3 questions)]}
 - "compile_mission_report": {"sections": ["readiness check 1", "check 2", "check 3"]}
 
-Make every step genuinely useful and specific to "$goal". Avoid generic filler.
+Make every step genuinely useful, realistic for $dailyMinutes minutes/day, and tailored to a $skillLevel learner focused on $focusStyle. Avoid generic filler.
 ''';
 
     final discovered = await _discoverModels(apiKey);
@@ -567,7 +981,14 @@ Make every step genuinely useful and specific to "$goal". Avoid generic filler.
     return _GeminiCallResult(error: lastError);
   }
 
-  static Map<String, dynamic> _smartLocalPlanner(String goal, int days) {
+  static Map<String, dynamic> _smartLocalPlanner(
+    String goal,
+    int days, {
+    int dailyMinutes = 90,
+    String skillLevel = 'Intermediate',
+    String focusStyle = 'Hands-on Practice',
+    String extraContext = '',
+  }) {
     final lower = goal.toLowerCase();
     if (lower.contains('python')) {
       return _pythonExamPlan();
@@ -583,20 +1004,21 @@ Make every step genuinely useful and specific to "$goal". Avoid generic filler.
     }
     final cleanGoal = goal.trim();
     final shortTitle = cleanGoal.length > 36 ? '${cleanGoal.substring(0, 33).trim()}...' : cleanGoal;
+    final half = max(20, (dailyMinutes * 0.45).round());
+    final core = max(25, dailyMinutes - half);
     return {
       'title': shortTitle,
       'category': 'Personal',
       'tasks': [
         {
           'dayLabel': 'Day 1',
-          'title': 'Plan your time blocks',
-          'description': 'Divide "$shortTitle" into realistic daily focus slots.',
+          'title': 'Plan your daily time blocks',
+          'description': 'Split "$shortTitle" into ~$dailyMinutes min/day focused on $focusStyle.',
           'toolName': 'create_study_schedule',
           'toolParams': {
             'blocks': [
-              {'slot': '09:00 - 10:30', 'focus': 'Outline key milestones for $shortTitle', 'min': 90},
-              {'slot': '14:00 - 16:00', 'focus': 'Deep work session on main task', 'min': 120},
-              {'slot': '18:00 - 19:00', 'focus': 'Review progress and adjust tomorrow', 'min': 60},
+              {'slot': 'Session 1', 'focus': 'Core $skillLevel fundamentals for $shortTitle', 'min': half},
+              {'slot': 'Session 2', 'focus': '$focusStyle & review checkpoints', 'min': core},
             ]
           },
         },
@@ -609,8 +1031,9 @@ Make every step genuinely useful and specific to "$goal". Avoid generic filler.
             'topic': 'Key Notes — $shortTitle',
             'points': [
               'Goal: $cleanGoal',
-              'Target timeline: $days day${days == 1 ? "" : "s"}.',
-              'Start with the highest-impact step first while energy is fresh.',
+              'Timeline: $days day${days == 1 ? "" : "s"} · ~$dailyMinutes min/day · $skillLevel level.',
+              'Focus style: $focusStyle.',
+              if (extraContext.isNotEmpty) 'Your notes: $extraContext',
               'Add your API key in Settings for fully custom generated plans.',
             ],
           },

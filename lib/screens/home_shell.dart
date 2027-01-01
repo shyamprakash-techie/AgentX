@@ -1,10 +1,12 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../engine.dart';
 import '../models.dart';
 import '../platform_bridge.dart';
+import '../main.dart';
 import '../theme.dart';
 import '../widgets/components.dart';
 
@@ -20,12 +22,19 @@ class _HomeShellState extends State<HomeShell> {
   int _executeSection = 0; // 0 = Checklist, 1 = Plan & Tools, 2 = Report
   bool _loading = true;
   bool _busy = false;
+  bool _backingUp = false;
+  bool _isDarkTheme = true;
+  bool _autoDailyBackup = true;
+  String _lastBackupDate = '';
+  String _lastBackupLabel = '';
   List<Mission> _missions = [];
   String? _selectedMissionId;
   String _logFilter = 'ALL';
   String _geminiKey = '';
   String _geminiModel = '';
   String _userName = '';
+  bool _hasSeededDemo = false;
+  final PageController _pageCtrl = PageController(initialPage: 0);
   final TextEditingController _nameCtrl = TextEditingController();
   final Map<String, bool> _checklistState = {};
   final Map<String, int> _quizAnswers = {};
@@ -36,6 +45,29 @@ class _HomeShellState extends State<HomeShell> {
       (m) => m.id == _selectedMissionId,
       orElse: () => _missions.first,
     );
+  }
+
+  String _todayKey() {
+    final now = DateTime.now();
+    String p(int v) => v.toString().padLeft(2, '0');
+    return '${now.year}-${p(now.month)}-${p(now.day)}';
+  }
+
+  String _nowLabel() {
+    final now = DateTime.now();
+    String p(int v) => v.toString().padLeft(2, '0');
+    return '${now.year}-${p(now.month)}-${p(now.day)} · ${p(now.hour)}:${p(now.minute)}';
+  }
+
+  void _goToTab(int idx) {
+    setState(() => _tab = idx);
+    if (_pageCtrl.hasClients) {
+      _pageCtrl.animateToPage(
+        idx,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    }
   }
 
   @override
@@ -57,6 +89,11 @@ class _HomeShellState extends State<HomeShell> {
         _geminiKey = decoded['geminiKey'] as String? ?? '';
         _geminiModel = decoded['geminiModel'] as String? ?? '';
         _userName = (decoded['userName'] as String? ?? '').trim();
+        _isDarkTheme = (decoded['themeMode'] as String? ?? 'dark') != 'light';
+        _autoDailyBackup = decoded['autoDailyBackup'] as bool? ?? true;
+        _lastBackupDate = decoded['lastBackupDate'] as String? ?? '';
+        _lastBackupLabel = decoded['lastBackupLabel'] as String? ?? '';
+        _hasSeededDemo = decoded['hasSeededDemo'] as bool? ?? true;
         (decoded['checklistState'] as Map? ?? {}).forEach((k, v) {
           _checklistState[k.toString()] = v == true;
         });
@@ -65,38 +102,150 @@ class _HomeShellState extends State<HomeShell> {
         });
       } catch (_) {
         _missions = [];
+        _hasSeededDemo = false;
       }
     }
 
-    if (_missions.isEmpty) {
+    agentXDarkMode.value = _isDarkTheme;
+
+    if (!_hasSeededDemo && _missions.isEmpty) {
       final seeded = await AgentXEngine.seedDemoMission();
       _missions = [seeded];
       _selectedMissionId = seeded.id;
+      _hasSeededDemo = true;
+      await _persist();
+    } else if (_missions.isNotEmpty && !_hasSeededDemo) {
+      _hasSeededDemo = true;
       await _persist();
     }
 
     if (mounted) {
       setState(() => _loading = false);
+      if (_autoDailyBackup && _lastBackupDate != _todayKey()) {
+        await _saveBackupFile(silent: true);
+      }
     }
   }
 
   @override
   void dispose() {
+    _pageCtrl.dispose();
     _nameCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _persist() async {
+  String _buildBackupJson() {
+    // Exclude private API key from portable backup files
+    return jsonEncode({
+      'format': 'agentx-backup-v1',
+      'exportedAt': DateTime.now().toUtc().toIso8601String(),
+      'userName': _userName,
+      'themeMode': _isDarkTheme ? 'dark' : 'light',
+      'autoDailyBackup': _autoDailyBackup,
+      'hasSeededDemo': _hasSeededDemo,
+      'selectedMissionId': _selectedMissionId,
+      'missions': _missions.map((m) => m.toJson()).toList(),
+      'checklistState': _checklistState,
+      'quizAnswers': _quizAnswers,
+    });
+  }
+
+  Future<void> _saveBackupFile({bool silent = false}) async {
+    if (_backingUp) return;
+    if (!silent && mounted) setState(() => _backingUp = true);
+    final savedPath = await PlatformBridge.saveBackup(_buildBackupJson());
+    if (savedPath != null && savedPath.isNotEmpty) {
+      _lastBackupDate = _todayKey();
+      _lastBackupLabel = _nowLabel();
+      await _persist(skipAutoBackup: true);
+      if (mounted) {
+        setState(() => _backingUp = false);
+        if (!silent) _toast('Backup saved to $savedPath');
+      }
+    } else {
+      if (mounted) {
+        setState(() => _backingUp = false);
+        if (!silent) _toast('Could not save backup file.');
+      }
+    }
+  }
+
+  Future<void> _restoreFromBackup() async {
+    final raw = await PlatformBridge.pickAndLoadBackup();
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      if (decoded['missions'] is! List) {
+        _toast('Selected file is not a valid AgentX backup.');
+        return;
+      }
+      final missionsJson = decoded['missions'] as List<dynamic>;
+      final restoredMissions = missionsJson
+          .map((e) => Mission.fromJson(e as Map<String, dynamic>))
+          .toList();
+      final nextDark = (decoded['themeMode'] as String? ?? 'dark') != 'light';
+      final nextChecks = <String, bool>{};
+      (decoded['checklistState'] as Map? ?? {}).forEach((k, v) {
+        nextChecks[k.toString()] = v == true;
+      });
+      final nextQuiz = <String, int>{};
+      (decoded['quizAnswers'] as Map? ?? {}).forEach((k, v) {
+        if (v is int) nextQuiz[k.toString()] = v;
+      });
+
+      setState(() {
+        _missions = restoredMissions;
+        _selectedMissionId = decoded['selectedMissionId'] as String? ??
+            (restoredMissions.isNotEmpty ? restoredMissions.first.id : null);
+        final restoredName = (decoded['userName'] as String? ?? '').trim();
+        if (restoredName.isNotEmpty) _userName = restoredName;
+        _isDarkTheme = nextDark;
+        _autoDailyBackup =
+            decoded['autoDailyBackup'] as bool? ?? _autoDailyBackup;
+        _hasSeededDemo = true;
+        _checklistState
+          ..clear()
+          ..addAll(nextChecks);
+        _quizAnswers
+          ..clear()
+          ..addAll(nextQuiz);
+      });
+      agentXDarkMode.value = _isDarkTheme;
+      await _persist(skipAutoBackup: true);
+      _toast('Backup restored (${restoredMissions.length} mission${restoredMissions.length == 1 ? "" : "s"}).');
+    } catch (_) {
+      _toast('Could not read backup file.');
+    }
+  }
+
+  Future<void> _setThemeMode(bool isDark) async {
+    setState(() => _isDarkTheme = isDark);
+    agentXDarkMode.value = isDark;
+    await _persist();
+  }
+
+  Future<void> _persist({bool skipAutoBackup = false}) async {
     final payload = jsonEncode({
       'missions': _missions.map((m) => m.toJson()).toList(),
       'selectedMissionId': _selectedMissionId,
       'geminiKey': _geminiKey,
       'geminiModel': _geminiModel,
       'userName': _userName,
+      'themeMode': _isDarkTheme ? 'dark' : 'light',
+      'autoDailyBackup': _autoDailyBackup,
+      'lastBackupDate': _lastBackupDate,
+      'lastBackupLabel': _lastBackupLabel,
+      'hasSeededDemo': _hasSeededDemo,
       'checklistState': _checklistState,
       'quizAnswers': _quizAnswers,
     });
     await PlatformBridge.saveState(payload);
+    if (!skipAutoBackup &&
+        _autoDailyBackup &&
+        _hasSeededDemo &&
+        _lastBackupDate != _todayKey()) {
+      await _saveBackupFile(silent: true);
+    }
   }
 
   Future<void> _saveUserName(String raw) async {
@@ -131,7 +280,7 @@ class _HomeShellState extends State<HomeShell> {
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: AgentXColors.cyan,
-              foregroundColor: Colors.black,
+              foregroundColor: AgentXColors.onAccent,
             ),
             onPressed: () {
               if (ctrl.text.trim().isEmpty) return;
@@ -178,7 +327,7 @@ class _HomeShellState extends State<HomeShell> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'Paste your API key so AgentX can build custom plans for any goal you enter.',
                   style: TextStyle(
                     fontSize: 13,
@@ -229,6 +378,32 @@ class _HomeShellState extends State<HomeShell> {
                     label: Text(
                       testing ? 'Testing connection...' : 'Test Connection',
                       style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SizedBox(
+                  width: double.infinity,
+                  child: TextButton.icon(
+                    style: TextButton.styleFrom(
+                      foregroundColor: AgentXColors.cyan,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () async {
+                      final ok = await PlatformBridge.openUrl(
+                        'https://aistudio.google.com/apikey',
+                      );
+                      if (!ok) {
+                        _toast('Open aistudio.google.com/apikey in your browser.');
+                      }
+                    },
+                    icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                    label: const Text(
+                      'Get your Gemini API key',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ),
@@ -289,7 +464,7 @@ class _HomeShellState extends State<HomeShell> {
                   ctrl.clear();
                   Navigator.pop(ctx, true);
                 },
-                child: const Text(
+                child: Text(
                   'Clear',
                   style: TextStyle(color: AgentXColors.error),
                 ),
@@ -301,7 +476,7 @@ class _HomeShellState extends State<HomeShell> {
             FilledButton(
               style: FilledButton.styleFrom(
                 backgroundColor: AgentXColors.cyan,
-                foregroundColor: Colors.black,
+                foregroundColor: AgentXColors.onAccent,
               ),
               onPressed: () => Navigator.pop(ctx, true),
               child: const Text(
@@ -335,9 +510,58 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
+  Future<void> _createMissionByVoice() async {
+    String? spoken;
+    try {
+      spoken = await PlatformBridge.listenForSpeech(
+        prompt: 'Describe your goal, timeline, and daily time',
+      );
+    } on PlatformException {
+      _toast('Voice input is unavailable on this device.');
+      return;
+    }
+    if (!mounted) return;
+    if (spoken == null || spoken.trim().length < 3) {
+      _toast('No goal heard. Tap the mic to try again.');
+      return;
+    }
+    final parsed = AgentXEngine.parseVoiceGoal(spoken);
+    setState(() {
+      _busy = true;
+    });
+    final res = await AgentXEngine.createMissionWithFeedback(
+      goal: parsed.goal,
+      horizonDays: parsed.horizonDays,
+      dailyMinutes: parsed.dailyMinutes,
+      skillLevel: parsed.skillLevel,
+      focusStyle: parsed.focusStyle,
+      userPatternSummary:
+          AgentXEngine.analyzeProductivity(_missions).promptSummary,
+      geminiApiKey: _geminiKey,
+    );
+    if (!mounted) return;
+    setState(() {
+      _missions.insert(0, res.mission);
+      _selectedMissionId = res.mission.id;
+      if (res.modelUsed != null) _geminiModel = res.modelUsed!;
+      _executeSection = 0;
+      _busy = false;
+    });
+    _goToTab(1);
+    await _persist();
+    _toast(
+      res.notice ??
+          'Built ${res.mission.totalTasks} steps from your voice goal.',
+    );
+  }
+
   Future<void> _openNewMissionSheet() async {
     final goalCtrl = TextEditingController();
+    final contextCtrl = TextEditingController();
     int days = 3;
+    int dailyMinutes = 90;
+    String skillLevel = 'Intermediate';
+    String focusStyle = 'Hands-on Practice';
     int failIdx = 0;
 
     final submitted = await showModalBottomSheet<bool>(
@@ -373,7 +597,7 @@ class _HomeShellState extends State<HomeShell> {
                     children: [
                       const Expanded(
                         child: Text(
-                          'New Mission',
+                          'New Goal',
                           style: TextStyle(
                             fontSize: 22,
                             fontWeight: FontWeight.w800,
@@ -430,15 +654,61 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Share a few quick details so your plan fits your schedule and level.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AgentXColors.textSecondary,
+                      height: 1.35,
+                    ),
+                  ),
                   const SizedBox(height: 14),
                   TextField(
                     controller: goalCtrl,
-                    maxLines: 3,
+                    maxLines: 2,
                     onChanged: (_) => setSheetState(() {}),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'What do you want to achieve?',
                       hintText:
-                          'e.g., Learn guitar chords in 7 days, or Plan a Goa trip',
+                          'e.g., Prepare for DBMS exam or Learn guitar chords',
+                      suffixIcon: IconButton(
+                        tooltip: 'Speak your goal',
+                        icon: Icon(
+                          Icons.mic_rounded,
+                          color: AgentXColors.cyan,
+                        ),
+                        onPressed: () async {
+                          try {
+                            final spoken = await PlatformBridge.listenForSpeech(
+                              prompt: 'Speak your goal or plan',
+                            );
+                            if (spoken != null && spoken.isNotEmpty) {
+                              final parsed = AgentXEngine.parseVoiceGoal(spoken);
+                              setSheetState(() {
+                                goalCtrl.text = parsed.goal;
+                                days = [1, 2, 3, 5, 7, 14]
+                                        .contains(parsed.horizonDays)
+                                    ? parsed.horizonDays
+                                    : ([1, 2, 3, 5, 7, 14].reduce((a, b) =>
+                                        (a - parsed.horizonDays).abs() <=
+                                                (b - parsed.horizonDays).abs()
+                                            ? a
+                                            : b));
+                                dailyMinutes = [30, 60, 90, 120, 180].reduce(
+                                    (a, b) => (a - parsed.dailyMinutes).abs() <=
+                                            (b - parsed.dailyMinutes).abs()
+                                        ? a
+                                        : b);
+                                skillLevel = parsed.skillLevel;
+                                focusStyle = parsed.focusStyle;
+                              });
+                            }
+                          } on PlatformException {
+                            _toast('Voice input is unavailable on this device.');
+                          }
+                        },
+                      ),
                     ),
                   ),
                   const SizedBox(height: 14),
@@ -462,25 +732,26 @@ class _HomeShellState extends State<HomeShell> {
                       const SizedBox(width: 12),
                       Expanded(
                         child: DropdownButtonFormField<int>(
-                          initialValue: failIdx,
+                          initialValue: dailyMinutes,
                           dropdownColor: AgentXColors.elevated,
                           decoration:
-                              const InputDecoration(labelText: 'Error Demo'),
+                              const InputDecoration(labelText: 'Daily time'),
                           items: const [
-                            DropdownMenuItem(value: 0, child: Text('Off')),
-                            DropdownMenuItem(value: 2, child: Text('Step 2')),
-                            DropdownMenuItem(value: 3, child: Text('Step 3')),
-                            DropdownMenuItem(value: 4, child: Text('Step 4')),
+                            DropdownMenuItem(value: 30, child: Text('30 min/day')),
+                            DropdownMenuItem(value: 60, child: Text('1 hr/day')),
+                            DropdownMenuItem(value: 90, child: Text('90 min/day')),
+                            DropdownMenuItem(value: 120, child: Text('2 hrs/day')),
+                            DropdownMenuItem(value: 180, child: Text('3 hrs/day')),
                           ],
                           onChanged: (v) =>
-                              setSheetState(() => failIdx = v ?? 0),
+                              setSheetState(() => dailyMinutes = v ?? 90),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'OR TRY AN EXAMPLE',
+                  const SizedBox(height: 14),
+                  Text(
+                    'CURRENT LEVEL',
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w700,
@@ -488,43 +759,154 @@ class _HomeShellState extends State<HomeShell> {
                       color: AgentXColors.textMuted,
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 7),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: ['Beginner', 'Intermediate', 'Advanced'].map((lvl) {
+                      final active = skillLevel == lvl;
+                      return ChoiceChip(
+                        selected: active,
+                        selectedColor: AgentXColors.cyan,
+                        backgroundColor: AgentXColors.elevated,
+                        side: BorderSide(
+                          color: active ? AgentXColors.cyan : AgentXColors.borderSoft,
+                        ),
+                        label: Text(
+                          lvl,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: active ? AgentXColors.onAccent : AgentXColors.textSecondary,
+                          ),
+                        ),
+                        onSelected: (_) => setSheetState(() => skillLevel = lvl),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'FOCUS STYLE',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.9,
+                      color: AgentXColors.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 7),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      ('Python exam', 'Prepare for a Python exam in 3 days', 3),
-                      ('DBMS viva', 'Prepare for my DBMS viva in 4 days', 4),
-                      ('Hackathon MVP', 'Build a hackathon prototype in 2 days', 2),
-                      ('Campus workshop', 'Organize a college coding workshop', 5),
-                    ].map((p) {
-                      return ActionChip(
+                      'Fast Basics',
+                      'Hands-on Practice',
+                      'Exam Prep',
+                      'Deep Mastery',
+                    ].map((style) {
+                      final active = focusStyle == style;
+                      return ChoiceChip(
+                        selected: active,
+                        selectedColor: AgentXColors.cyan,
                         backgroundColor: AgentXColors.elevated,
-                        side: const BorderSide(color: AgentXColors.borderSoft),
+                        side: BorderSide(
+                          color: active ? AgentXColors.cyan : AgentXColors.borderSoft,
+                        ),
                         label: Text(
-                          p.$1,
-                          style: const TextStyle(
+                          style,
+                          style: TextStyle(
                             fontSize: 12,
-                            color: AgentXColors.textSecondary,
+                            fontWeight: FontWeight.w700,
+                            color: active ? AgentXColors.onAccent : AgentXColors.textSecondary,
                           ),
                         ),
-                        onPressed: () {
-                          setSheetState(() {
-                            goalCtrl.text = p.$2;
-                            days = p.$3;
-                          });
-                        },
+                        onSelected: (_) => setSheetState(() => focusStyle = style),
                       );
                     }).toList(),
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: contextCtrl,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: 'Key topics, weak areas, or constraints (optional)',
+                      hintText:
+                          'e.g., Weak at SQL joins & normalization; prefer morning slots',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Theme(
+                    data: Theme.of(ctx).copyWith(dividerColor: Colors.transparent),
+                    child: ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      childrenPadding: const EdgeInsets.only(bottom: 8),
+                      title: Text(
+                        'Examples & advanced options',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: AgentXColors.textMuted,
+                        ),
+                      ),
+                      children: [
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              ('Python exam', 'Prepare for a Python exam in 3 days', 3, 'Exam Prep'),
+                              ('DBMS viva', 'Prepare for my DBMS viva in 4 days', 4, 'Exam Prep'),
+                              ('Hackathon MVP', 'Build a hackathon prototype in 2 days', 2, 'Hands-on Practice'),
+                              ('Campus workshop', 'Organize a college coding workshop', 5, 'Fast Basics'),
+                            ].map((p) {
+                              return ActionChip(
+                                backgroundColor: AgentXColors.elevated,
+                                side: BorderSide(color: AgentXColors.borderSoft),
+                                label: Text(
+                                  p.$1,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: AgentXColors.textSecondary,
+                                  ),
+                                ),
+                                onPressed: () {
+                                  setSheetState(() {
+                                    goalCtrl.text = p.$2;
+                                    days = p.$3;
+                                    focusStyle = p.$4;
+                                  });
+                                },
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        DropdownButtonFormField<int>(
+                          initialValue: failIdx,
+                          dropdownColor: AgentXColors.elevated,
+                          decoration: const InputDecoration(
+                            labelText: 'Error recovery demo',
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: 0, child: Text('Off')),
+                            DropdownMenuItem(value: 2, child: Text('Fail Step 2 once')),
+                            DropdownMenuItem(value: 3, child: Text('Fail Step 3 once')),
+                            DropdownMenuItem(value: 4, child: Text('Fail Step 4 once')),
+                          ],
+                          onChanged: (v) => setSheetState(() => failIdx = v ?? 0),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
                   SizedBox(
                     width: double.infinity,
                     height: 50,
                     child: FilledButton.icon(
                       style: FilledButton.styleFrom(
                         backgroundColor: AgentXColors.cyan,
-                        foregroundColor: Colors.black,
+                        foregroundColor: AgentXColors.onAccent,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
                         ),
@@ -534,7 +916,7 @@ class _HomeShellState extends State<HomeShell> {
                           : null,
                       icon: const Icon(Icons.auto_awesome_rounded, size: 18),
                       label: const Text(
-                        'Create Plan',
+                        'Build My Plan',
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 15,
@@ -557,6 +939,12 @@ class _HomeShellState extends State<HomeShell> {
       final res = await AgentXEngine.createMissionWithFeedback(
         goal: goalCtrl.text.trim(),
         horizonDays: days,
+        dailyMinutes: dailyMinutes,
+        skillLevel: skillLevel,
+        focusStyle: focusStyle,
+        extraContext: contextCtrl.text.trim(),
+        userPatternSummary:
+            AgentXEngine.analyzeProductivity(_missions).promptSummary,
         failOnTaskOrder: failIdx > 0 ? failIdx : null,
         geminiApiKey: _geminiKey,
       );
@@ -564,10 +952,10 @@ class _HomeShellState extends State<HomeShell> {
         _missions.insert(0, res.mission);
         _selectedMissionId = res.mission.id;
         if (res.modelUsed != null) _geminiModel = res.modelUsed!;
-        _tab = 1;
         _executeSection = 0; // Land directly on Checklist
         _busy = false;
       });
+      _goToTab(1);
       await _persist();
       _toast(
         res.notice ??
@@ -638,7 +1026,7 @@ class _HomeShellState extends State<HomeShell> {
             FilledButton(
               style: FilledButton.styleFrom(
                 backgroundColor: AgentXColors.cyan,
-                foregroundColor: Colors.black,
+                foregroundColor: AgentXColors.onAccent,
               ),
               onPressed: () {
                 if (titleCtrl.text.trim().isEmpty) return;
@@ -698,7 +1086,7 @@ class _HomeShellState extends State<HomeShell> {
                   children: [
                     Text(
                       '${task.dayLabel.toUpperCase()} · ${toolShortLabel(task.toolName).toUpperCase()}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 0.9,
@@ -721,7 +1109,7 @@ class _HomeShellState extends State<HomeShell> {
                 const SizedBox(height: 4),
                 Text(
                   task.description,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13.5,
                     color: AgentXColors.textSecondary,
                     height: 1.4,
@@ -753,7 +1141,7 @@ class _HomeShellState extends State<HomeShell> {
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(color: AgentXColors.borderSoft),
                     ),
-                    child: const Text(
+                    child: Text(
                       'Run or tick this task to generate its result and verification checks.',
                       style: TextStyle(
                         fontSize: 13,
@@ -813,7 +1201,7 @@ class _HomeShellState extends State<HomeShell> {
                                     Expanded(
                                       child: Text(
                                         '${c.name}: ${c.detail}',
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontSize: 12.5,
                                           color: AgentXColors.textSecondary,
                                         ),
@@ -836,7 +1224,7 @@ class _HomeShellState extends State<HomeShell> {
                     child: FilledButton.icon(
                       style: FilledButton.styleFrom(
                         backgroundColor: AgentXColors.cyan,
-                        foregroundColor: Colors.black,
+                        foregroundColor: AgentXColors.onAccent,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
                         ),
@@ -859,7 +1247,7 @@ class _HomeShellState extends State<HomeShell> {
                     child: FilledButton.icon(
                       style: FilledButton.styleFrom(
                         backgroundColor: AgentXColors.cyan,
-                        foregroundColor: Colors.black,
+                        foregroundColor: AgentXColors.onAccent,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
                         ),
@@ -885,6 +1273,200 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  String _formatDueLabel(String iso) {
+    final dt = DateTime.tryParse(iso);
+    if (dt == null) return '';
+    String p(int v) => v.toString().padLeft(2, '0');
+    final now = DateTime.now();
+    final sameDay = dt.year == now.year && dt.month == now.month && dt.day == now.day;
+    final hhmm = '${p(dt.hour)}:${p(dt.minute)}';
+    return sameDay ? 'Due $hhmm' : 'Due ${dt.day}/${dt.month} $hhmm';
+  }
+
+  Future<void> _setTaskDueTime(
+    Mission mission,
+    AgentTask task,
+    DateTime? dueAt,
+  ) async {
+    if (dueAt == null) {
+      setState(() {
+        task.dueAtIso = null;
+        task.reminderTitle = null;
+        task.reminderBody = null;
+      });
+      await _persist();
+      await PlatformBridge.cancelTaskNotification(task.id);
+      _toast('Reminder cleared.');
+      return;
+    }
+
+    setState(() {
+      task.dueAtIso = dueAt.toIso8601String();
+    });
+    await _persist();
+
+    if (task.status == 'verified') {
+      await PlatformBridge.cancelTaskNotification(task.id);
+      _toast('Due time saved (task already done).');
+      return;
+    }
+
+    if (_geminiKey.isNotEmpty) {
+      _toast('Crafting your reminder notification...');
+    }
+
+    final copy = await AgentXEngine.generateCustomReminderCopy(
+      userName: _userName,
+      missionTitle: mission.title,
+      taskTitle: task.title,
+      taskDescription: task.description,
+      dueAt: dueAt,
+      geminiApiKey: _geminiKey,
+    );
+
+    setState(() {
+      task.reminderTitle = copy.title;
+      task.reminderBody = copy.body;
+    });
+    await _persist();
+
+    await PlatformBridge.scheduleTaskNotification(
+      taskId: task.id,
+      taskTitle: task.title,
+      missionTitle: mission.title,
+      dueAt: dueAt,
+      notifTitle: copy.title,
+      notifBody: copy.body,
+    );
+    _toast('Reminder set for ${_formatDueLabel(dueAt.toIso8601String())}.');
+  }
+
+  Future<void> _openSetReminderSheet(Mission mission, AgentTask task) async {
+    final now = DateTime.now();
+    final tomorrow9 = DateTime(now.year, now.month, now.day + 1, 9, 0);
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AgentXColors.border,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Set Reminder Notification',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'If "${task.title}" isn\'t finished by this time, AgentX will send a tailored reminder to your phone.',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: AgentXColors.textSecondary,
+                height: 1.35,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ('In 30 min', now.add(const Duration(minutes: 30))),
+                ('In 1 hr', now.add(const Duration(hours: 1))),
+                ('In 3 hrs', now.add(const Duration(hours: 3))),
+                ('Tomorrow 9 AM', tomorrow9),
+              ].map((opt) {
+                return ActionChip(
+                  backgroundColor: AgentXColors.elevated,
+                  side: BorderSide(color: AgentXColors.border),
+                  label: Text(
+                    opt.$1,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: AgentXColors.textPrimary,
+                    ),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _setTaskDueTime(mission, task, opt.$2);
+                  },
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 12),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.schedule_rounded, color: AgentXColors.cyan),
+              title: const Text(
+                'Pick custom date & time',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              onTap: () async {
+                Navigator.pop(ctx);
+                final pickedDate = await showDatePicker(
+                  context: context,
+                  initialDate: now,
+                  firstDate: now,
+                  lastDate: now.add(const Duration(days: 365)),
+                );
+                if (pickedDate == null || !mounted) return;
+                final pickedTime = await showTimePicker(
+                  context: context,
+                  initialTime: TimeOfDay.fromDateTime(
+                    now.add(const Duration(hours: 1)),
+                  ),
+                );
+                if (pickedTime == null) return;
+                final due = DateTime(
+                  pickedDate.year,
+                  pickedDate.month,
+                  pickedDate.day,
+                  pickedTime.hour,
+                  pickedTime.minute,
+                );
+                if (due.isBefore(DateTime.now())) {
+                  _toast('Pick a time in the future.');
+                  return;
+                }
+                await _setTaskDueTime(mission, task, due);
+              },
+            ),
+            if (task.dueAtIso != null)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  Icons.notifications_off_outlined,
+                  color: AgentXColors.error,
+                ),
+                title: Text(
+                  'Clear reminder',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: AgentXColors.error,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _setTaskDueTime(mission, task, null);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _toggleCheckbox(
     Mission mission,
     AgentTask task,
@@ -893,6 +1475,21 @@ class _HomeShellState extends State<HomeShell> {
     AgentXEngine.toggleTaskCompleted(mission, task, completed);
     setState(() {});
     await _persist();
+    if (task.status == 'verified') {
+      await PlatformBridge.cancelTaskNotification(task.id);
+    } else if (!completed && task.dueAtIso != null) {
+      final due = DateTime.tryParse(task.dueAtIso!);
+      if (due != null && due.isAfter(DateTime.now())) {
+        await PlatformBridge.scheduleTaskNotification(
+          taskId: task.id,
+          taskTitle: task.title,
+          missionTitle: mission.title,
+          dueAt: due,
+          notifTitle: task.reminderTitle,
+          notifBody: task.reminderBody,
+        );
+      }
+    }
     if (task.status == 'failed') {
       _toast('Check failed — tap Fix & Retry.');
     } else if (completed) {
@@ -911,6 +1508,9 @@ class _HomeShellState extends State<HomeShell> {
     AgentXEngine.executeTask(mission, task, forceFailure: fail);
     setState(() {});
     await _persist();
+    if (task.status == 'verified') {
+      await PlatformBridge.cancelTaskNotification(task.id);
+    }
     if (fail) {
       _toast('Simulated failure — blocked from Completed.');
     } else if (openSheet && mounted) {
@@ -922,6 +1522,9 @@ class _HomeShellState extends State<HomeShell> {
     AgentXEngine.recoverTask(mission, task);
     setState(() {});
     await _persist();
+    if (task.status == 'verified') {
+      await PlatformBridge.cancelTaskNotification(task.id);
+    }
     _toast('Recovered and marked Completed.');
   }
 
@@ -929,6 +1532,11 @@ class _HomeShellState extends State<HomeShell> {
     final ok = AgentXEngine.runAllPending(mission);
     setState(() {});
     await _persist();
+    for (final t in mission.tasks) {
+      if (t.status == 'verified') {
+        await PlatformBridge.cancelTaskNotification(t.id);
+      }
+    }
     _toast(ok
         ? 'All pending tasks completed & verified!'
         : 'Paused — verification caught a failed task.');
@@ -944,8 +1552,19 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _deleteMission(Mission mission) async {
+    final removedTaskIds = mission.tasks.map((t) => t.id).toSet();
+    for (final id in removedTaskIds) {
+      await PlatformBridge.cancelTaskNotification(id);
+    }
     setState(() {
+      _hasSeededDemo = true;
       _missions.removeWhere((m) => m.id == mission.id);
+      _checklistState.removeWhere(
+        (k, _) => removedTaskIds.any((id) => k.startsWith('$id-')),
+      );
+      _quizAnswers.removeWhere(
+        (k, _) => removedTaskIds.any((id) => k.startsWith('$id-')),
+      );
       _selectedMissionId = _missions.isNotEmpty ? _missions.first.id : null;
     });
     await _persist();
@@ -962,7 +1581,7 @@ class _HomeShellState extends State<HomeShell> {
         ),
         content: Text(
           'Remove "${task.title}" from this mission?',
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 13.5,
             color: AgentXColors.textSecondary,
             height: 1.4,
@@ -976,7 +1595,7 @@ class _HomeShellState extends State<HomeShell> {
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: AgentXColors.error,
-              foregroundColor: Colors.black,
+              foregroundColor: AgentXColors.onAccent,
             ),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text(
@@ -991,6 +1610,7 @@ class _HomeShellState extends State<HomeShell> {
 
     final removedIdx = AgentXEngine.deleteTask(mission, task);
     if (removedIdx == -1) return;
+    await PlatformBridge.cancelTaskNotification(task.id);
     setState(() {});
     await _persist();
     if (!mounted) return;
@@ -1005,6 +1625,19 @@ class _HomeShellState extends State<HomeShell> {
             textColor: AgentXColors.cyan,
             onPressed: () async {
               AgentXEngine.restoreTask(mission, task, removedIdx);
+              if (task.status != 'verified' && task.dueAtIso != null) {
+                final due = DateTime.tryParse(task.dueAtIso!);
+                if (due != null && due.isAfter(DateTime.now())) {
+                  await PlatformBridge.scheduleTaskNotification(
+                    taskId: task.id,
+                    taskTitle: task.title,
+                    missionTitle: mission.title,
+                    dueAt: due,
+                    notifTitle: task.reminderTitle,
+                    notifBody: task.reminderBody,
+                  );
+                }
+              }
               setState(() {});
               await _persist();
             },
@@ -1017,7 +1650,7 @@ class _HomeShellState extends State<HomeShell> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Row(
+        title: Row(
           children: [
             Icon(Icons.warning_amber_rounded, color: AgentXColors.warn, size: 22),
             SizedBox(width: 8),
@@ -1027,7 +1660,7 @@ class _HomeShellState extends State<HomeShell> {
             ),
           ],
         ),
-        content: const Text(
+        content: Text(
           'Are you sure you want to reset? This will remove your current missions, checklists, and quiz answers and restore the default sample mission.',
           style: TextStyle(
             fontSize: 13.5,
@@ -1043,7 +1676,7 @@ class _HomeShellState extends State<HomeShell> {
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: AgentXColors.error,
-              foregroundColor: Colors.black,
+              foregroundColor: AgentXColors.onAccent,
             ),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text(
@@ -1058,13 +1691,14 @@ class _HomeShellState extends State<HomeShell> {
 
     final seeded = await AgentXEngine.seedDemoMission();
     setState(() {
+      _hasSeededDemo = true;
       _missions = [seeded];
       _selectedMissionId = seeded.id;
       _checklistState.clear();
       _quizAnswers.clear();
-      _tab = 0;
       _executeSection = 0;
     });
+    _goToTab(0);
     await _persist();
     _toast('Demo mission restored.');
   }
@@ -1093,7 +1727,7 @@ class _HomeShellState extends State<HomeShell> {
                   children: [
                     const AgentXLogo(size: 62),
                     const SizedBox(height: 24),
-                    const Text(
+                    Text(
                       'Welcome to AgentX',
                       style: TextStyle(
                         fontSize: 28,
@@ -1103,7 +1737,7 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    const Text(
+                    Text(
                       'Turn any goal into an actionable checklist and track every step cleanly.',
                       style: TextStyle(
                         fontSize: 14,
@@ -1130,7 +1764,7 @@ class _HomeShellState extends State<HomeShell> {
                       child: FilledButton.icon(
                         style: FilledButton.styleFrom(
                           backgroundColor: AgentXColors.cyan,
-                          foregroundColor: Colors.black,
+                          foregroundColor: AgentXColors.onAccent,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
                           ),
@@ -1161,30 +1795,16 @@ class _HomeShellState extends State<HomeShell> {
       body: SafeArea(
         child: Stack(
           children: [
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 220),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              transitionBuilder: (child, anim) => FadeTransition(
-                opacity: anim,
-                child: SlideTransition(
-                  position: Tween<Offset>(
-                    begin: const Offset(0, 0.015),
-                    end: Offset.zero,
-                  ).animate(anim),
-                  child: child,
-                ),
-              ),
-              child: KeyedSubtree(
-                key: ValueKey('main-tab-$_tab'),
-                child: _tab == 0
-                    ? _buildMissionsTab()
-                    : _tab == 1
-                        ? _buildExecuteTab()
-                        : _tab == 2
-                            ? _buildLogsTab()
-                            : _buildSystemTab(),
-              ),
+            PageView(
+              controller: _pageCtrl,
+              physics: const BouncingScrollPhysics(),
+              onPageChanged: (i) => setState(() => _tab = i),
+              children: [
+                _buildMissionsTab(),
+                _buildExecuteTab(),
+                _buildLogsTab(),
+                _buildSystemTab(),
+              ],
             ),
             if (_busy)
               const AgentXLoadingOverlay(),
@@ -1192,25 +1812,45 @@ class _HomeShellState extends State<HomeShell> {
         ),
       ),
       floatingActionButton: _tab == 0
-          ? FloatingActionButton.extended(
-              backgroundColor: AgentXColors.cyan,
-              foregroundColor: Colors.black,
-              elevation: 0,
-              onPressed: _openNewMissionSheet,
-              icon: const Icon(Icons.add_rounded),
-              label: const Text(
-                'New Goal',
-                style: TextStyle(fontWeight: FontWeight.w800),
-              ),
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FloatingActionButton.small(
+                  heroTag: 'voice_goal_fab',
+                  backgroundColor: AgentXColors.elevated,
+                  foregroundColor: AgentXColors.cyan,
+                  elevation: 0,
+                  tooltip: 'Speak a goal',
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(color: AgentXColors.border),
+                  ),
+                  onPressed: _busy ? null : _createMissionByVoice,
+                  child: const Icon(Icons.mic_rounded),
+                ),
+                const SizedBox(width: 10),
+                FloatingActionButton.extended(
+                  heroTag: 'new_goal_fab',
+                  backgroundColor: AgentXColors.cyan,
+                  foregroundColor: AgentXColors.onAccent,
+                  elevation: 0,
+                  onPressed: _openNewMissionSheet,
+                  icon: const Icon(Icons.add_rounded),
+                  label: const Text(
+                    'New Goal',
+                    style: TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
             )
           : null,
       bottomNavigationBar: Container(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           border: Border(top: BorderSide(color: AgentXColors.borderSoft)),
         ),
         child: NavigationBar(
           selectedIndex: _tab,
-          onDestinationSelected: (i) => setState(() => _tab = i),
+          onDestinationSelected: _goToTab,
           destinations: const [
             NavigationDestination(
               icon: Icon(Icons.grid_view_rounded),
@@ -1262,7 +1902,7 @@ class _HomeShellState extends State<HomeShell> {
                       letterSpacing: -0.5,
                     ),
                   ),
-                  const Text(
+                  Text(
                     'These are your missions',
                     style: TextStyle(
                       fontSize: 12.5,
@@ -1300,7 +1940,7 @@ class _HomeShellState extends State<HomeShell> {
                     const SizedBox(width: 6),
                     Text(
                       _geminiKey.isNotEmpty ? 'AI Ready' : 'AI Setup',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w700,
                         color: AgentXColors.textPrimary,
@@ -1334,7 +1974,7 @@ class _HomeShellState extends State<HomeShell> {
                       const SizedBox(height: 4),
                       Text(
                         '${totalTasks - totalDone} pending across ${_missions.length} mission${_missions.length == 1 ? "" : "s"}.',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 13,
                           color: AgentXColors.textSecondary,
                         ),
@@ -1347,7 +1987,7 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ),
         const SizedBox(height: 24),
-        const Text(
+        Text(
           'YOUR MISSIONS',
           style: TextStyle(
             fontSize: 11,
@@ -1368,7 +2008,7 @@ class _HomeShellState extends State<HomeShell> {
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 6),
-                  const Text(
+                  Text(
                     'Tap "New Goal" below to generate a checklist plan.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
@@ -1386,10 +2026,10 @@ class _HomeShellState extends State<HomeShell> {
               padding: const EdgeInsets.only(bottom: 12),
               child: InkWell(
                 borderRadius: BorderRadius.circular(18),
-                onTap: () => setState(() {
-                  _selectedMissionId = m.id;
-                  _tab = 1;
-                }),
+                onTap: () {
+                  setState(() => _selectedMissionId = m.id);
+                  _goToTab(1);
+                },
                 child: Card(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
@@ -1415,7 +2055,7 @@ class _HomeShellState extends State<HomeShell> {
                                     m.goal,
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 12.5,
                                       color: AgentXColors.textSecondary,
                                     ),
@@ -1442,14 +2082,14 @@ class _HomeShellState extends State<HomeShell> {
                           children: [
                             Text(
                               '${m.verifiedTasks} done · ${m.pendingTasks} pending',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
                                 color: AgentXColors.textSecondary,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
                             const Spacer(),
-                            const Icon(
+                            Icon(
                               Icons.arrow_forward_ios_rounded,
                               size: 13,
                               color: AgentXColors.textMuted,
@@ -1475,7 +2115,7 @@ class _HomeShellState extends State<HomeShell> {
         child: FilledButton.icon(
           style: FilledButton.styleFrom(
             backgroundColor: AgentXColors.cyan,
-            foregroundColor: Colors.black,
+            foregroundColor: AgentXColors.onAccent,
           ),
           onPressed: _openNewMissionSheet,
           icon: const Icon(Icons.add_rounded),
@@ -1511,7 +2151,7 @@ class _HomeShellState extends State<HomeShell> {
                     const SizedBox(height: 2),
                     Text(
                       '${mission.verifiedTasks} completed · ${mission.pendingTasks} pending${mission.failedTasks > 0 ? " · ${mission.failedTasks} retry" : ""}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
                         color: AgentXColors.textSecondary,
                       ),
@@ -1530,7 +2170,7 @@ class _HomeShellState extends State<HomeShell> {
                     _toast('Could not generate PDF report.');
                   }
                 },
-                icon: const Icon(
+                icon: Icon(
                   Icons.picture_as_pdf_rounded,
                   size: 20,
                   color: AgentXColors.textSecondary,
@@ -1539,7 +2179,7 @@ class _HomeShellState extends State<HomeShell> {
               IconButton(
                 tooltip: 'Delete Mission',
                 onPressed: () => _deleteMission(mission),
-                icon: const Icon(
+                icon: Icon(
                   Icons.delete_outline_rounded,
                   size: 21,
                   color: AgentXColors.textMuted,
@@ -1657,7 +2297,7 @@ class _HomeShellState extends State<HomeShell> {
               child: FilledButton.icon(
                 style: FilledButton.styleFrom(
                   backgroundColor: AgentXColors.cyan,
-                  foregroundColor: Colors.black,
+                  foregroundColor: AgentXColors.onAccent,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
@@ -1675,7 +2315,7 @@ class _HomeShellState extends State<HomeShell> {
               child: OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   foregroundColor: AgentXColors.textPrimary,
-                  side: const BorderSide(color: AgentXColors.border),
+                  side: BorderSide(color: AgentXColors.border),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
@@ -1710,7 +2350,7 @@ class _HomeShellState extends State<HomeShell> {
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: AgentXColors.borderSoft),
             ),
-            child: const Text(
+            child: Text(
               'All tasks are ticked off! Great work.',
               style: TextStyle(
                 fontSize: 13,
@@ -1736,7 +2376,7 @@ class _HomeShellState extends State<HomeShell> {
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: AgentXColors.borderSoft),
             ),
-            child: const Text(
+            child: Text(
               'Tick any checkbox above when a task is done.',
               style: TextStyle(
                 fontSize: 13,
@@ -1772,22 +2412,100 @@ class _HomeShellState extends State<HomeShell> {
     final isDone = task.status == 'verified';
     final isFailed = task.status == 'failed';
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 9),
-      decoration: BoxDecoration(
-        color: AgentXColors.card,
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(
-          color: isFailed
-              ? AgentXColors.error.withValues(alpha: 0.55)
-              : isDone
-                  ? AgentXColors.verified.withValues(alpha: 0.25)
-                  : AgentXColors.borderSoft,
+    return Dismissible(
+      key: ValueKey('dismiss-${task.id}'),
+      direction: DismissDirection.horizontal,
+      dismissThresholds: const {
+        DismissDirection.startToEnd: 0.35,
+        DismissDirection.endToStart: 0.35,
+      },
+      background: Container(
+        margin: const EdgeInsets.only(bottom: 9),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        alignment: Alignment.centerLeft,
+        decoration: BoxDecoration(
+          color: (isDone ? AgentXColors.warn : AgentXColors.verified)
+              .withValues(alpha: 0.18),
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(
+            color: (isDone ? AgentXColors.warn : AgentXColors.verified)
+                .withValues(alpha: 0.45),
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              isDone ? Icons.replay_rounded : Icons.check_circle_rounded,
+              color: isDone ? AgentXColors.warn : AgentXColors.verified,
+              size: 22,
+            ),
+            const SizedBox(width: 8),
+            Text(
+              isDone ? 'Mark Pending' : 'Complete',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: isDone ? AgentXColors.warn : AgentXColors.verified,
+              ),
+            ),
+          ],
         ),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
+      secondaryBackground: Container(
+        margin: const EdgeInsets.only(bottom: 9),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        alignment: Alignment.centerRight,
+        decoration: BoxDecoration(
+          color: AgentXColors.error.withValues(alpha: 0.18),
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(
+            color: AgentXColors.error.withValues(alpha: 0.45),
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            Text(
+              'Delete',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: AgentXColors.error,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(
+              Icons.delete_outline_rounded,
+              color: AgentXColors.error,
+              size: 22,
+            ),
+          ],
+        ),
+      ),
+      confirmDismiss: (dir) async {
+        if (dir == DismissDirection.startToEnd) {
+          await _toggleCheckbox(mission, task, !isDone);
+        } else if (dir == DismissDirection.endToStart) {
+          await _confirmDeleteTask(mission, task);
+        }
+        return false;
+      },
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 9),
+        decoration: BoxDecoration(
+          color: AgentXColors.card,
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(
+            color: isFailed
+                ? AgentXColors.error.withValues(alpha: 0.55)
+                : isDone
+                    ? AgentXColors.verified.withValues(alpha: 0.25)
+                    : AgentXColors.borderSoft,
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
           // Big tappable tick box
           InkWell(
             borderRadius: BorderRadius.circular(15),
@@ -1846,29 +2564,64 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                     ),
                     const SizedBox(height: 3),
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
                           '${task.dayLabel} · ${toolShortLabel(task.toolName)}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11.5,
                             color: AgentXColors.textMuted,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        if (isFailed) ...[
-                          const SizedBox(width: 8),
-                          const Text(
+                        if (task.isOverdue)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 1.5),
+                            decoration: BoxDecoration(
+                              color: AgentXColors.error.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: Text(
+                              'Overdue',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: AgentXColors.error,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          )
+                        else if (!isDone && task.dueAtIso != null)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 1.5),
+                            decoration: BoxDecoration(
+                              color: AgentXColors.cyan.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: Text(
+                              _formatDueLabel(task.dueAtIso!),
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: AgentXColors.cyan,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        if (isFailed)
+                          Text(
                             'Tap to retry',
                             style: TextStyle(
                               fontSize: 11.5,
                               color: AgentXColors.error,
                               fontWeight: FontWeight.w700,
                             ),
-                          ),
-                        ] else if (task.artifact != null) ...[
-                          const SizedBox(width: 8),
-                          const Text(
+                          )
+                        else if (task.artifact != null)
+                          Text(
                             'View result',
                             style: TextStyle(
                               fontSize: 11.5,
@@ -1876,7 +2629,6 @@ class _HomeShellState extends State<HomeShell> {
                               fontWeight: FontWeight.w600,
                             ),
                           ),
-                        ],
                       ],
                     ),
                   ],
@@ -1885,7 +2637,7 @@ class _HomeShellState extends State<HomeShell> {
             ),
           ),
           PopupMenuButton<String>(
-            icon: const Icon(
+            icon: Icon(
               Icons.more_vert_rounded,
               size: 18,
               color: AgentXColors.textMuted,
@@ -1893,6 +2645,7 @@ class _HomeShellState extends State<HomeShell> {
             color: AgentXColors.elevated,
             onSelected: (action) {
               if (action == 'open') _openStepDetailSheet(mission, task);
+              if (action == 'reminder') _openSetReminderSheet(mission, task);
               if (action == 'calendar') {
                 final rawOffset = task.artifact?.content['offsetHours'] ??
                     task.toolParams['offsetHours'] ??
@@ -1927,7 +2680,21 @@ class _HomeShellState extends State<HomeShell> {
                 value: 'toggle',
                 child: Text(isDone ? 'Mark pending' : 'Mark completed'),
               ),
-              const PopupMenuItem(
+              PopupMenuItem(
+                value: 'reminder',
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.notifications_active_outlined,
+                      size: 18,
+                      color: AgentXColors.cyan,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(task.dueAtIso != null ? 'Edit reminder' : 'Set reminder'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
                 value: 'calendar',
                 child: Row(
                   children: [
@@ -1936,12 +2703,12 @@ class _HomeShellState extends State<HomeShell> {
                       size: 18,
                       color: AgentXColors.cyan,
                     ),
-                    SizedBox(width: 8),
-                    Text('Add to calendar'),
+                    const SizedBox(width: 8),
+                    const Text('Add to calendar'),
                   ],
                 ),
               ),
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'fail',
                 child: Text(
                   'Simulate failure',
@@ -1949,7 +2716,7 @@ class _HomeShellState extends State<HomeShell> {
                 ),
               ),
               const PopupMenuDivider(),
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'delete',
                 child: Row(
                   children: [
@@ -1966,6 +2733,7 @@ class _HomeShellState extends State<HomeShell> {
             ],
           ),
         ],
+      ),
       ),
     );
   }
@@ -2072,7 +2840,7 @@ class _HomeShellState extends State<HomeShell> {
                             ),
                             Text(
                               s.$3,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
                                 color: AgentXColors.textSecondary,
                                 height: 1.3,
@@ -2102,7 +2870,7 @@ class _HomeShellState extends State<HomeShell> {
                   style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   'Revise pending tasks into a focused Catch-Up plan, or simulate a tool failure to demo verification.',
                   style: TextStyle(
                     fontSize: 12.5,
@@ -2186,7 +2954,7 @@ class _HomeShellState extends State<HomeShell> {
                   children: [
                     Text(
                       entry.key,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w800,
                         color: AgentXColors.cyan,
@@ -2220,7 +2988,7 @@ class _HomeShellState extends State<HomeShell> {
                             ),
                             Text(
                               toolShortLabel(t.toolName),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 11,
                                 color: AgentXColors.textMuted,
                               ),
@@ -2275,7 +3043,7 @@ class _HomeShellState extends State<HomeShell> {
                       const SizedBox(height: 4),
                       Text(
                         'Verification pass rate: $verifyPct% ($passed/$attempted checked).',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12.5,
                           color: AgentXColors.textSecondary,
                         ),
@@ -2285,7 +3053,7 @@ class _HomeShellState extends State<HomeShell> {
                         style: FilledButton.styleFrom(
                           visualDensity: VisualDensity.compact,
                           backgroundColor: AgentXColors.cyan,
-                          foregroundColor: Colors.black,
+                          foregroundColor: AgentXColors.onAccent,
                         ),
                         onPressed: () async {
                           final name = await PlatformBridge.sharePdfReport(
@@ -2344,7 +3112,7 @@ class _HomeShellState extends State<HomeShell> {
                       children: [
                         Text(
                           log.stage,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w800,
                             color: AgentXColors.cyan,
@@ -2353,7 +3121,7 @@ class _HomeShellState extends State<HomeShell> {
                         const Spacer(),
                         Text(
                           log.timestamp,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: 'monospace',
                             fontSize: 11,
                             color: AgentXColors.textMuted,
@@ -2364,7 +3132,7 @@ class _HomeShellState extends State<HomeShell> {
                     const SizedBox(height: 4),
                     Text(
                       log.message,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
                         color: AgentXColors.textPrimary,
                       ),
@@ -2387,7 +3155,7 @@ class _HomeShellState extends State<HomeShell> {
             children: [
               Text(
                 label.toUpperCase(),
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 10.5,
                   fontWeight: FontWeight.w700,
                   letterSpacing: 0.7,
@@ -2410,7 +3178,7 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  // TAB 2: ACTIVITY LOG
+  // TAB 2: ACTIVITY LOG & PRODUCTIVITY INSIGHTS
   Widget _buildLogsTab() {
     final allLogs = <ExecutionLog>[];
     for (final m in _missions) {
@@ -2419,6 +3187,7 @@ class _HomeShellState extends State<HomeShell> {
     final filtered = _logFilter == 'ALL'
         ? allLogs
         : allLogs.where((l) => l.stage == _logFilter).toList();
+    final insights = AgentXEngine.analyzeProductivity(_missions);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2435,12 +3204,129 @@ class _HomeShellState extends State<HomeShell> {
               ),
               Text(
                 '${filtered.length} events',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   color: AgentXColors.textMuted,
                 ),
               ),
             ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.insights_rounded,
+                        size: 16,
+                        color: AgentXColors.cyan,
+                      ),
+                      const SizedBox(width: 7),
+                      Text(
+                        'Productivity Insights',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: AgentXColors.textPrimary,
+                        ),
+                      ),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AgentXColors.cyan.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          '${insights.completionRate}% done',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: AgentXColors.cyan,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'PEAK WINDOW',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: AgentXColors.textMuted,
+                                letterSpacing: 0.4,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              insights.peakWindow,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: AgentXColors.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'STRONGEST TYPE',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: AgentXColors.textMuted,
+                                letterSpacing: 0.4,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              insights.strongestType,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: AgentXColors.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 9),
+                  Text(
+                    insights.recommendation,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AgentXColors.textSecondary,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
         SizedBox(
@@ -2464,7 +3350,7 @@ class _HomeShellState extends State<HomeShell> {
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
-                      color: active ? Colors.black : AgentXColors.textSecondary,
+                      color: active ? AgentXColors.onAccent : AgentXColors.textSecondary,
                     ),
                   ),
                   onSelected: (_) => setState(() => _logFilter = stage),
@@ -2487,25 +3373,29 @@ class _HomeShellState extends State<HomeShell> {
 
               return Container(
                 margin: const EdgeInsets.only(bottom: 10),
-                padding: const EdgeInsets.all(13),
                 decoration: BoxDecoration(
                   color: AgentXColors.card,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border(
-                    left: BorderSide(color: accent, width: 3),
-                    top: const BorderSide(color: AgentXColors.borderSoft),
-                    right: const BorderSide(color: AgentXColors.borderSoft),
-                    bottom: const BorderSide(color: AgentXColors.borderSoft),
-                  ),
+                  border: Border.all(color: AgentXColors.borderSoft),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(13),
+                  child: IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Container(width: 3.5, color: accent),
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.all(13),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
                     Row(
                       children: [
                         Text(
                           log.stage,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w800,
                             color: AgentXColors.cyan,
@@ -2518,7 +3408,7 @@ class _HomeShellState extends State<HomeShell> {
                             log.missionTitle,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11.5,
                               color: AgentXColors.textMuted,
                             ),
@@ -2526,7 +3416,7 @@ class _HomeShellState extends State<HomeShell> {
                         ),
                         Text(
                           log.timestamp,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: 'monospace',
                             fontSize: 11,
                             color: AgentXColors.textMuted,
@@ -2535,15 +3425,21 @@ class _HomeShellState extends State<HomeShell> {
                       ],
                     ),
                     const SizedBox(height: 5),
-                    Text(
-                      log.message,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: AgentXColors.textPrimary,
-                        height: 1.35,
-                      ),
+                                Text(
+                                  log.message,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: AgentXColors.textPrimary,
+                                    height: 1.35,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               );
             },
@@ -2563,6 +3459,251 @@ class _HomeShellState extends State<HomeShell> {
           style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 16),
+        // APPEARANCE: Strictly Dark / Light
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      _isDarkTheme
+                          ? Icons.dark_mode_rounded
+                          : Icons.light_mode_rounded,
+                      color: AgentXColors.cyan,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'Appearance',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: AgentXColors.canvas,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AgentXColors.borderSoft),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(9),
+                          onTap: () => _setThemeMode(true),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 200),
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            decoration: BoxDecoration(
+                              color: _isDarkTheme
+                                  ? AgentXColors.elevated
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(9),
+                              border: Border.all(
+                                color: _isDarkTheme
+                                    ? AgentXColors.border
+                                    : Colors.transparent,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.dark_mode_rounded,
+                                  size: 16,
+                                  color: _isDarkTheme
+                                      ? AgentXColors.cyan
+                                      : AgentXColors.textMuted,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Dark',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: _isDarkTheme
+                                        ? FontWeight.w800
+                                        : FontWeight.w600,
+                                    color: _isDarkTheme
+                                        ? AgentXColors.textPrimary
+                                        : AgentXColors.textMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(9),
+                          onTap: () => _setThemeMode(false),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 200),
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            decoration: BoxDecoration(
+                              color: !_isDarkTheme
+                                  ? AgentXColors.elevated
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(9),
+                              border: Border.all(
+                                color: !_isDarkTheme
+                                    ? AgentXColors.border
+                                    : Colors.transparent,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.light_mode_rounded,
+                                  size: 16,
+                                  color: !_isDarkTheme
+                                      ? AgentXColors.cyan
+                                      : AgentXColors.textMuted,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Light',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: !_isDarkTheme
+                                        ? FontWeight.w800
+                                        : FontWeight.w600,
+                                    color: !_isDarkTheme
+                                        ? AgentXColors.textPrimary
+                                        : AgentXColors.textMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        // BACKUP & RESTORE
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.backup_rounded,
+                      color: AgentXColors.cyan,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'Backup & Restore',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _lastBackupLabel.isNotEmpty
+                      ? 'Last backup: $_lastBackupLabel\nSaved to Downloads/AgentX/agentx_backup.json'
+                      : 'Saves your missions, checklists, quizzes, name, and theme to Downloads/AgentX/agentx_backup.json.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: AgentXColors.textSecondary,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  activeThumbColor: AgentXColors.cyan,
+                  title: const Text(
+                    'Daily auto-backup',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    'Automatically updates your local backup once a day.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AgentXColors.textMuted,
+                    ),
+                  ),
+                  value: _autoDailyBackup,
+                  onChanged: (val) async {
+                    setState(() => _autoDailyBackup = val);
+                    await _persist(skipAutoBackup: !val);
+                    _toast(val
+                        ? 'Daily auto-backup enabled.'
+                        : 'Daily auto-backup turned off.');
+                  },
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AgentXColors.cyan,
+                          foregroundColor: AgentXColors.onAccent,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: _backingUp ? null : () => _saveBackupFile(),
+                        icon: _backingUp
+                            ? AgentXPulseDots(
+                                size: 4.5,
+                                color: AgentXColors.onAccent,
+                              )
+                            : const Icon(Icons.save_alt_rounded, size: 17),
+                        label: Text(
+                          _backingUp ? 'Saving...' : 'Save Backup',
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AgentXColors.textPrimary,
+                          side: BorderSide(color: AgentXColors.border),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: _restoreFromBackup,
+                        icon: const Icon(Icons.restore_rounded, size: 17),
+                        label: const Text(
+                          'Restore',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
         Card(
           child: Padding(
             padding: const EdgeInsets.all(18),
@@ -2595,7 +3736,7 @@ class _HomeShellState extends State<HomeShell> {
                   _geminiKey.isNotEmpty
                       ? 'Ready on device. Tap below to test or update your key.'
                       : 'Add an API key so AgentX builds custom plans for any goal you type.',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13,
                     color: AgentXColors.textSecondary,
                     height: 1.4,
@@ -2607,7 +3748,7 @@ class _HomeShellState extends State<HomeShell> {
                   child: FilledButton.icon(
                     style: FilledButton.styleFrom(
                       backgroundColor: AgentXColors.cyan,
-                      foregroundColor: Colors.black,
+                      foregroundColor: AgentXColors.onAccent,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                       ),
@@ -2629,7 +3770,7 @@ class _HomeShellState extends State<HomeShell> {
         const SizedBox(height: 12),
         Card(
           child: ListTile(
-            leading: const Icon(
+            leading: Icon(
               Icons.person_outline_rounded,
               color: AgentXColors.cyan,
             ),
@@ -2639,12 +3780,12 @@ class _HomeShellState extends State<HomeShell> {
             ),
             subtitle: Text(
               _userName.isNotEmpty ? _userName : 'Tap to set your name',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
                 color: AgentXColors.textMuted,
               ),
             ),
-            trailing: const Icon(
+            trailing: Icon(
               Icons.edit_outlined,
               size: 18,
               color: AgentXColors.textMuted,
@@ -2655,7 +3796,7 @@ class _HomeShellState extends State<HomeShell> {
         const SizedBox(height: 12),
         Card(
           child: ListTile(
-            leading: const Icon(
+            leading: Icon(
               Icons.refresh_rounded,
               color: AgentXColors.textSecondary,
             ),
@@ -2663,7 +3804,7 @@ class _HomeShellState extends State<HomeShell> {
               'Reset Demo Mission',
               style: TextStyle(fontWeight: FontWeight.w600),
             ),
-            subtitle: const Text(
+            subtitle: Text(
               'Restores the Python Exam Prep example.',
               style: TextStyle(
                 fontSize: 12,
@@ -2674,7 +3815,7 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ),
         const SizedBox(height: 24),
-        const Text(
+        Text(
           'BUILT-IN TOOLS',
           style: TextStyle(
             fontSize: 11,
@@ -2705,7 +3846,7 @@ class _HomeShellState extends State<HomeShell> {
                         const Spacer(),
                         Text(
                           t.shortType,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11,
                             color: AgentXColors.cyan,
                             fontWeight: FontWeight.w700,
@@ -2716,7 +3857,7 @@ class _HomeShellState extends State<HomeShell> {
                     const SizedBox(height: 3),
                     Text(
                       t.description,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
                         color: AgentXColors.textSecondary,
                       ),

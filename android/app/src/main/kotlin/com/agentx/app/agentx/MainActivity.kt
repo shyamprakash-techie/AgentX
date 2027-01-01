@@ -1,14 +1,28 @@
 package com.agentx.app.agentx
 
+import android.Manifest
+import android.app.Activity
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.provider.CalendarContract
+import android.provider.MediaStore
+import android.speech.RecognizerIntent
 import android.text.TextPaint
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -23,6 +37,10 @@ import java.util.Locale
 
 class MainActivity : FlutterActivity() {
     private val channelName = "agentx/platform"
+    private val pickBackupRequestCode = 4401
+    private val voiceInputRequestCode = 4403
+    private var pendingRestoreResult: MethodChannel.Result? = null
+    private var pendingVoiceResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -51,6 +69,39 @@ class MainActivity : FlutterActivity() {
                             }
                         } catch (e: Exception) {
                             result.error("LOAD_ERROR", e.message, null)
+                        }
+                    }
+
+                    "saveBackup" -> {
+                        try {
+                            val data = call.argument<String>("data") ?: "{}"
+                            val savedPath = writeLocalBackupFile(data)
+                            result.success(savedPath)
+                        } catch (e: Exception) {
+                            result.error("BACKUP_ERROR", e.message, null)
+                        }
+                    }
+
+                    "pickAndLoadBackup" -> {
+                        if (pendingRestoreResult != null) {
+                            pendingRestoreResult?.error("CANCELLED", "Another picker is open", null)
+                            pendingRestoreResult = null
+                        }
+                        try {
+                            pendingRestoreResult = result
+                            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "*/*"
+                                putExtra(
+                                    Intent.EXTRA_MIME_TYPES,
+                                    arrayOf("application/json", "text/plain", "application/octet-stream")
+                                )
+                            }
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, pickBackupRequestCode)
+                        } catch (e: Exception) {
+                            pendingRestoreResult = null
+                            result.error("PICK_ERROR", e.message, null)
                         }
                     }
 
@@ -115,9 +166,222 @@ class MainActivity : FlutterActivity() {
                         }
                     }
 
+                    "openUrl" -> {
+                        try {
+                            val url = call.argument<String>("url") ?: ""
+                            if (url.startsWith("https://") || url.startsWith("http://")) {
+                                val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                startActivity(browserIntent)
+                                result.success(true)
+                            } else {
+                                result.error("INVALID_URL", "Unsupported URL scheme", null)
+                            }
+                        } catch (e: Exception) {
+                            result.error("URL_ERROR", e.message, null)
+                        }
+                    }
+
+                    "scheduleTaskNotification" -> {
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    this,
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (!granted) {
+                                    ActivityCompat.requestPermissions(
+                                        this,
+                                        arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                        4402
+                                    )
+                                }
+                            }
+                            val taskId = call.argument<String>("taskId") ?: ""
+                            val taskTitle = call.argument<String>("taskTitle") ?: "Scheduled task"
+                            val missionTitle = call.argument<String>("missionTitle") ?: "AgentX"
+                            val notifTitle = call.argument<String>("notifTitle")
+                            val notifBody = call.argument<String>("notifBody")
+                            val triggerAtMs = call.argument<Long>("triggerAtMs") ?: 0L
+
+                            if (taskId.isNotEmpty() && triggerAtMs > System.currentTimeMillis()) {
+                                val alarmIntent = Intent(this, ReminderReceiver::class.java).apply {
+                                    putExtra("taskId", taskId)
+                                    putExtra("taskTitle", taskTitle)
+                                    putExtra("missionTitle", missionTitle)
+                                    if (!notifTitle.isNullOrBlank()) {
+                                        putExtra("notifTitle", notifTitle)
+                                    }
+                                    if (!notifBody.isNullOrBlank()) {
+                                        putExtra("notifBody", notifBody)
+                                    }
+                                }
+                                val pending = PendingIntent.getBroadcast(
+                                    this,
+                                    taskId.hashCode(),
+                                    alarmIntent,
+                                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                                )
+                                val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                                alarmManager.setAndAllowWhileIdle(
+                                    AlarmManager.RTC_WAKEUP,
+                                    triggerAtMs,
+                                    pending
+                                )
+                                result.success(true)
+                            } else {
+                                result.success(false)
+                            }
+                        } catch (e: Exception) {
+                            result.error("ALARM_ERROR", e.message, null)
+                        }
+                    }
+
+                    "cancelTaskNotification" -> {
+                        try {
+                            val taskId = call.argument<String>("taskId") ?: ""
+                            if (taskId.isNotEmpty()) {
+                                val alarmIntent = Intent(this, ReminderReceiver::class.java)
+                                val pending = PendingIntent.getBroadcast(
+                                    this,
+                                    taskId.hashCode(),
+                                    alarmIntent,
+                                    PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+                                )
+                                if (pending != null) {
+                                    val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                                    alarmManager.cancel(pending)
+                                    pending.cancel()
+                                }
+                            }
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("CANCEL_ALARM_ERROR", e.message, null)
+                        }
+                    }
+
+                    "listenForSpeech" -> {
+                        try {
+                            if (pendingVoiceResult != null) {
+                                pendingVoiceResult?.success(null)
+                                pendingVoiceResult = null
+                            }
+                            val prompt = call.argument<String>("prompt") ?: "Speak your goal or plan"
+                            val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(
+                                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                                )
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
+                                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                            }
+                            if (speechIntent.resolveActivity(packageManager) == null) {
+                                result.error(
+                                    "SPEECH_UNAVAILABLE",
+                                    "Voice input service is not available on this device.",
+                                    null
+                                )
+                            } else {
+                                pendingVoiceResult = result
+                                @Suppress("DEPRECATION")
+                                startActivityForResult(speechIntent, voiceInputRequestCode)
+                            }
+                        } catch (e: Exception) {
+                            pendingVoiceResult = null
+                            result.error("SPEECH_ERROR", e.message, null)
+                        }
+                    }
+
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == voiceInputRequestCode) {
+            val callback = pendingVoiceResult ?: return
+            pendingVoiceResult = null
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                val matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                callback.success(matches?.firstOrNull())
+            } else {
+                callback.success(null)
+            }
+            return
+        }
+        if (requestCode != pickBackupRequestCode) return
+        val callback = pendingRestoreResult ?: return
+        pendingRestoreResult = null
+
+        if (resultCode != Activity.RESULT_OK || data?.data == null) {
+            callback.success(null)
+            return
+        }
+        try {
+            val uri: Uri = data.data!!
+            val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                it.readText()
+            }
+            callback.success(text)
+        } catch (e: Exception) {
+            callback.error("RESTORE_READ_ERROR", e.message, null)
+        }
+    }
+
+    private fun writeLocalBackupFile(jsonData: String): String {
+        val fileName = "agentx_backup.json"
+        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/AgentX/"
+        val bytes = jsonData.toByteArray(Charsets.UTF_8)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = contentResolver
+            val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+
+            // Replace existing AgentX backup file cleanly to avoid cluttering Downloads
+            val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} = ?"
+            val selectionArgs = arrayOf(fileName, relativePath)
+            resolver.query(collection, arrayOf(MediaStore.MediaColumns._ID), selection, selectionArgs, null)
+                ?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(0)
+                        val existingUri = Uri.withAppendedPath(collection, id.toString())
+                        resolver.delete(existingUri, null, null)
+                    }
+                }
+
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+
+            val targetUri = resolver.insert(collection, values)
+                ?: throw IllegalStateException("Could not create backup file in Downloads/AgentX")
+
+            resolver.openOutputStream(targetUri, "w")?.use { out ->
+                out.write(bytes)
+                out.flush()
+            } ?: throw IllegalStateException("Could not open backup output stream")
+
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(targetUri, values, null, null)
+            return "Downloads/AgentX/$fileName"
+        }
+
+        // Fallback for Android 7-9
+        @Suppress("DEPRECATION")
+        val dir = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            "AgentX"
+        )
+        if (!dir.exists()) dir.mkdirs()
+        val file = File(dir, fileName)
+        file.writeBytes(bytes)
+        return "Downloads/AgentX/$fileName"
     }
 
     private fun wrapText(text: String, paint: Paint, maxWidth: Float): List<String> {
@@ -157,7 +421,6 @@ class MainActivity : FlutterActivity() {
         val logs = data.optJSONArray("logs") ?: JSONArray()
         val dateStr = SimpleDateFormat("dd MMM yyyy · HH:mm", Locale.getDefault()).format(Date())
 
-        // Palette matching matte emerald dark aesthetic adapted for crisp printed A4 paper
         val colObsidian = Color.parseColor("#0C0E0D")
         val colEmerald = Color.parseColor("#4F9D7A")
         val colSageBg = Color.parseColor("#ECF4F0")
@@ -204,7 +467,6 @@ class MainActivity : FlutterActivity() {
                 pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create()
                 page = doc.startPage(pageInfo)
                 canvas = page.canvas
-                // Slim continuation header
                 fillPaint.color = colObsidian
                 canvas.drawRect(0f, 0f, pageWidth.toFloat(), 36f, fillPaint)
                 textPaint.color = Color.WHITE
@@ -219,7 +481,6 @@ class MainActivity : FlutterActivity() {
         fillPaint.color = colObsidian
         canvas.drawRect(0f, 0f, pageWidth.toFloat(), 156f, fillPaint)
 
-        // Minimal AgentX X emblem inside header
         val logoBox = RectF(margin, 28f, margin + 32f, 60f)
         fillPaint.color = Color.parseColor("#161B18")
         canvas.drawRoundRect(logoBox, 8f, 8f, fillPaint)
@@ -245,7 +506,6 @@ class MainActivity : FlutterActivity() {
         textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
         canvas.drawText("Generated $dateStr", margin + 42f, 56f, textPaint)
 
-        // Title & Goal
         textPaint.color = Color.WHITE
         textPaint.textSize = 21f
         textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -267,7 +527,6 @@ class MainActivity : FlutterActivity() {
 
         y = 180f
 
-        // === KPI SUMMARY STRIP ===
         val gap = 10f
         val cardW = (contentWidth - gap * 3) / 4f
         val cardH = 60f
@@ -296,7 +555,6 @@ class MainActivity : FlutterActivity() {
         }
         y += cardH + 18f
 
-        // Progress Bar + Verification Pass Rate
         textPaint.color = colText
         textPaint.textSize = 11f
         textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -318,7 +576,6 @@ class MainActivity : FlutterActivity() {
         }
         y += 28f
 
-        // === TASK BREAKDOWN ===
         textPaint.color = colText
         textPaint.textSize = 12f
         textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -346,7 +603,6 @@ class MainActivity : FlutterActivity() {
             canvas.drawRoundRect(rowRect, 7f, 7f, fillPaint)
             canvas.drawRoundRect(rowRect, 7f, 7f, strokePaint)
 
-            // Status pill
             val (pillText, pillFg, pillBg) = when (tStatus) {
                 "verified" -> Triple("DONE", colEmerald, colSageBg)
                 "failed" -> Triple("RETRY", colRose, colRoseBg)
@@ -362,7 +618,6 @@ class MainActivity : FlutterActivity() {
             val pw = textPaint.measureText(pillText)
             canvas.drawText(pillText, pillRect.centerX() - pw / 2f, pillRect.centerY() + 3f, textPaint)
 
-            // Title lines
             textPaint.color = colText
             textPaint.textSize = 11f
             textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -385,7 +640,6 @@ class MainActivity : FlutterActivity() {
             y += rowH + 8f
         }
 
-        // === RECENT ACTIVITY ===
         if (logs.length() > 0) {
             y += 10f
             ensureSpace(50f)

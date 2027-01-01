@@ -3,30 +3,27 @@
 > **PLAN. EXECUTE. VERIFY. ADAPT.**
 > From AI-generated plans to verified task execution — right on your Android phone.
 
-## Download APK (v1.2.0)
+## Download APK (v1.3.0)
 
-Tap here to download **`AgentX.apk`** (`v1.2.0`, `versionCode 3`, Android 7.0+ / API 24–36) directly to your Android phone:
+Tap here to download **`AgentX.apk`** (`v1.3.0`, `versionCode 4`, Android 7.0+ / API 24–36) directly to your Android phone:
 
-- **[Download AgentX.apk (v1.2.0)](https://github.com/shyamprakash-techie/AgentX/raw/refs/heads/download/AgentX.apk)**
-- Release page: [AgentX v1.2.0](https://github.com/shyamprakash-techie/AgentX/releases/tag/v1.2.0)
+- **[Download AgentX.apk (v1.3.0)](https://github.com/shyamprakash-techie/AgentX/raw/refs/heads/download/AgentX.apk)**
+- Release page: [AgentX v1.3.0](https://github.com/shyamprakash-techie/AgentX/releases/tag/v1.3.0)
 
 > Tip: When installing a sideloaded college project build, allow *"Install unknown apps"* for your browser/Files app if prompted, and tap **Install anyway** if Google Play Protect asks.
 
-## Key Features
+## What's New in v1.3.0
 
-- **5-Stage Execution Loop:** `UNDERSTAND → PLAN → EXECUTE → VERIFY → ADAPT`
-- **Mission Control Dashboard:** Animated progress ring, preloaded *"Python Exam Prep Sprint"* demo, mission creation bottom sheet with 4 instant presets
-- **Verified Tool Execution:** 6 modular tools producing real artifacts:
-  - `create_study_schedule()` — time-blocked study & sprint plans
-  - `save_notes_summary()` — revision cheat-sheets with code blocks & native Share
-  - `create_task_checklist()` — interactive checkable checklists (state persisted on device)
-  - `schedule_reminder()` — RFC-5545 `.ics` export + **Add to Android Calendar** native intent
-  - `generate_practice_quiz()` — interactive MCQ self-test with instant grading & explanations
-  - `compile_mission_report()` — shareable markdown readiness pack
-- **Controlled Failure Recovery:** Tap **Simulate Fail** to watch Verification block false completion, then tap **Adapt & Retry** (or **Fell Behind** to compress remaining tasks into a Catch-Up plan)
-- **Live Execution Log:** Filterable audit trail across every stage with durations and timestamps
-- **Offline-First + Optional Gemini API:** Works 100% offline with the built-in Smart Local Planner; optionally add a `GEMINI_API_KEY` in the **System** tab for live Gemini 2.0 Flash planning
-- **Persistent On-Device Storage:** Missions, tasks, logs, checklist ticks, and quiz answers persist across app restarts via a native Kotlin `MethodChannel`
+- **Swipe Gestures on Tasks:** Swipe **right** on any task to mark it completed (or pending), and swipe **left** to delete with confirmation and Undo
+- **Automated Voice Goal Creation:** Tap the mic button beside **New Goal** to speak your goal, timeline, daily time, level, and focus and automatically generate a plan, or tap the mic icon inside the **New Goal** text box
+- **Professional Task Reminder Notifications:** Set due times from any task's three-dots menu (`Due` / `Overdue` badges). Reminders use polished, calm, professional copy tailored via your API key (with personalized offline fallbacks), and automatically cancel when tasks are completed or deleted
+- **Adaptive Productivity Insights:** New card on the **Activity** tab tracking completion rate, peak focus window, strongest task type, and tailored coaching — fed into future typed and voice plans
+- **Richer New Goal Setup:** Collects timeline, daily time, current level, focus style, and optional notes or weak areas
+- **Dark & Light Theme Toggle:** Switch strictly between pure black OLED matte emerald (**Dark**) and clean **Light** mode in **Settings**
+- **Smooth Tab Swiping:** Swipe horizontally across **Missions**, **Execute**, **Activity**, and **Settings**
+- **Backup & Restore:** Manual **Save Backup** (`Downloads/AgentX/agentx_backup.json`), one-tap **Restore** picker, automatic daily backup with a **Daily auto-backup** toggle, and Android Auto Backup enabled (API key excluded from portable backups)
+- **Direct API Key Setup Link:** **Get your Gemini API key** link right below **Test Connection** inside the Settings API key dialog
+- **Fixes:** Preloaded *Python Exam Prep* mission stays permanently deleted after restart, and fixed Activity log card border painting when swiping across tabs
 
 ## Build From Source
 

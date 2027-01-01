@@ -26,6 +26,25 @@ class PlatformBridge {
     }
   }
 
+  static Future<String?> saveBackup(String jsonData) async {
+    try {
+      return await _channel.invokeMethod<String>(
+        'saveBackup',
+        {'data': jsonData},
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<String?> pickAndLoadBackup() async {
+    try {
+      return await _channel.invokeMethod<String>('pickAndLoadBackup');
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<void> shareText({
     required String title,
     required String text,
@@ -101,5 +120,68 @@ class PlatformBridge {
         'durationMinutes': durationMinutes,
       });
     } catch (_) {}
+  }
+
+  static Future<bool> openUrl(String url) async {
+    try {
+      final res = await _channel.invokeMethod<bool>('openUrl', {'url': url});
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> scheduleTaskNotification({
+    required String taskId,
+    required String taskTitle,
+    required String missionTitle,
+    required DateTime dueAt,
+    String? notifTitle,
+    String? notifBody,
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<bool>(
+        'scheduleTaskNotification',
+        {
+          'taskId': taskId,
+          'taskTitle': taskTitle,
+          'missionTitle': missionTitle,
+          'triggerAtMs': dueAt.millisecondsSinceEpoch,
+          if (notifTitle != null && notifTitle.trim().isNotEmpty)
+            'notifTitle': notifTitle.trim(),
+          if (notifBody != null && notifBody.trim().isNotEmpty)
+            'notifBody': notifBody.trim(),
+        },
+      );
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> cancelTaskNotification(String taskId) async {
+    try {
+      await _channel.invokeMethod('cancelTaskNotification', {'taskId': taskId});
+    } catch (_) {}
+  }
+
+  static Future<String?> listenForSpeech({
+    String prompt = 'Speak your goal or plan',
+  }) async {
+    try {
+      final text = await _channel.invokeMethod<String>(
+        'listenForSpeech',
+        {'prompt': prompt},
+      );
+      final cleaned = text?.trim();
+      return (cleaned == null || cleaned.isEmpty) ? null : cleaned;
+    } on PlatformException catch (e) {
+      if (e.code == 'SPEECH_UNAVAILABLE') {
+        rethrow;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
   }
 }

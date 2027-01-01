@@ -91,6 +91,9 @@ class AgentTask {
   int attempts;
   bool simulateFailOnce;
   String? errorMessage;
+  String? dueAtIso;
+  String? reminderTitle;
+  String? reminderBody;
   TaskArtifact? artifact;
   VerificationResult? verification;
 
@@ -106,9 +109,21 @@ class AgentTask {
     this.attempts = 0,
     this.simulateFailOnce = false,
     this.errorMessage,
+    this.dueAtIso,
+    this.reminderTitle,
+    this.reminderBody,
     this.artifact,
     this.verification,
   });
+
+  bool get isOverdue {
+    if (status == 'verified' || dueAtIso == null || dueAtIso!.isEmpty) {
+      return false;
+    }
+    final due = DateTime.tryParse(dueAtIso!);
+    if (due == null) return false;
+    return DateTime.now().isAfter(due);
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -122,6 +137,9 @@ class AgentTask {
         'attempts': attempts,
         'simulateFailOnce': simulateFailOnce,
         'errorMessage': errorMessage,
+        'dueAtIso': dueAtIso,
+        'reminderTitle': reminderTitle,
+        'reminderBody': reminderBody,
         'artifact': artifact?.toJson(),
         'verification': verification?.toJson(),
       };
@@ -139,6 +157,9 @@ class AgentTask {
         attempts: json['attempts'] as int? ?? 0,
         simulateFailOnce: json['simulateFailOnce'] as bool? ?? false,
         errorMessage: json['errorMessage'] as String?,
+        dueAtIso: json['dueAtIso'] as String?,
+        reminderTitle: json['reminderTitle'] as String?,
+        reminderBody: json['reminderBody'] as String?,
         artifact: json['artifact'] != null
             ? TaskArtifact.fromJson(json['artifact'] as Map<String, dynamic>)
             : null,

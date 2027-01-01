@@ -15,22 +15,24 @@ class AgentXLogo extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: const Color(0xFF0E1210),
+        color: AgentXColors.logoTileBg,
         borderRadius: BorderRadius.circular(size * 0.28),
         border: Border.all(
-          color: const Color(0xFF28322E),
+          color: AgentXColors.logoTileBorder,
           width: 1.2,
         ),
       ),
       padding: EdgeInsets.all(size * 0.22),
       child: CustomPaint(
-        painter: _AgentXMarkPainter(),
+        painter: _AgentXMarkPainter(AgentXColors.isDark),
       ),
     );
   }
 }
 
 class _AgentXMarkPainter extends CustomPainter {
+  final bool isDark;
+  _AgentXMarkPainter(this.isDark);
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
@@ -44,7 +46,7 @@ class _AgentXMarkPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round;
 
     final emeraldStroke = Paint()
-      ..shader = const LinearGradient(
+      ..shader = LinearGradient(
         begin: Alignment.bottomLeft,
         end: Alignment.topRight,
         colors: [AgentXColors.blue, AgentXColors.verified],
@@ -61,7 +63,7 @@ class _AgentXMarkPainter extends CustomPainter {
     canvas.drawCircle(
       Offset(w * 0.5, h * 0.5),
       w * 0.145,
-      Paint()..color = const Color(0xFF0E1210),
+      Paint()..color = AgentXColors.logoTileBg,
     );
     canvas.drawCircle(
       Offset(w * 0.5, h * 0.5),
@@ -71,7 +73,7 @@ class _AgentXMarkPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _AgentXMarkPainter oldDelegate) => oldDelegate.isDark != isDark;
 }
 
 class StatusBadge extends StatelessWidget {
@@ -179,7 +181,7 @@ class ProgressRing extends StatelessWidget {
 class AnimatedProgressBar extends StatelessWidget {
   final double value;
   final double height;
-  final Color color;
+  final Color? color;
 
   const AnimatedProgressBar({
     super.key,
@@ -318,7 +320,7 @@ class ArtifactPanel extends StatelessWidget {
               Expanded(
                 child: Text(
                   artifact.title,
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: AgentXColors.textPrimary,
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
@@ -377,7 +379,7 @@ class ArtifactPanel extends StatelessWidget {
                     width: 98,
                     child: Text(
                       b['slot']?.toString() ?? '',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: 'monospace',
                         fontSize: 11.5,
                         color: AgentXColors.cyan,
@@ -388,7 +390,7 @@ class ArtifactPanel extends StatelessWidget {
                   Expanded(
                     child: Text(
                       b['focus']?.toString() ?? '',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13,
                         color: AgentXColors.textPrimary,
                         height: 1.35,
@@ -398,7 +400,7 @@ class ArtifactPanel extends StatelessWidget {
                   const SizedBox(width: 6),
                   Text(
                     '${b['min'] ?? 60}m',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: 'monospace',
                       fontSize: 11.5,
                       color: AgentXColors.textMuted,
@@ -422,7 +424,7 @@ class ArtifactPanel extends StatelessWidget {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.only(top: 6),
                       child: CircleAvatar(
                         radius: 2.5,
@@ -433,7 +435,7 @@ class ArtifactPanel extends StatelessWidget {
                     Expanded(
                       child: Text(
                         pt.toString(),
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 13.5,
                           color: AgentXColors.textSecondary,
                           height: 1.45,
@@ -456,7 +458,7 @@ class ArtifactPanel extends StatelessWidget {
                 ),
                 child: Text(
                   code,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: 'monospace',
                     fontSize: 12,
                     color: AgentXColors.textPrimary,
@@ -528,7 +530,7 @@ class ArtifactPanel extends StatelessWidget {
           children: [
             Text(
               eventTitle,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w700,
                 color: AgentXColors.textPrimary,
@@ -537,7 +539,7 @@ class ArtifactPanel extends StatelessWidget {
             const SizedBox(height: 4),
             Text(
               whenLabel,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 color: AgentXColors.textSecondary,
               ),
@@ -549,7 +551,7 @@ class ArtifactPanel extends StatelessWidget {
                   child: FilledButton.icon(
                     style: FilledButton.styleFrom(
                       backgroundColor: AgentXColors.cyan,
-                      foregroundColor: Colors.black,
+                      foregroundColor: AgentXColors.onAccent,
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
@@ -572,7 +574,7 @@ class ArtifactPanel extends StatelessWidget {
                 OutlinedButton(
                   style: OutlinedButton.styleFrom(
                     foregroundColor: AgentXColors.textPrimary,
-                    side: const BorderSide(color: AgentXColors.border),
+                    side: BorderSide(color: AgentXColors.border),
                     padding: const EdgeInsets.symmetric(
                         vertical: 12, horizontal: 14),
                     shape: RoundedRectangleBorder(
@@ -614,7 +616,7 @@ class ArtifactPanel extends StatelessWidget {
                 children: [
                   Text(
                     'Q${qi + 1}. ${q['prompt']}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w700,
                       color: AgentXColors.textPrimary,
@@ -670,7 +672,7 @@ class ArtifactPanel extends StatelessWidget {
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(
                         '${picked == answerIdx ? "Correct — " : "Hint — "}${q['explanation']}',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
                           color: AgentXColors.textSecondary,
                           height: 1.35,
@@ -694,7 +696,7 @@ class ArtifactPanel extends StatelessWidget {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.check_circle_rounded,
                         size: 17,
                         color: AgentXColors.verified,
@@ -703,7 +705,7 @@ class ArtifactPanel extends StatelessWidget {
                       Expanded(
                         child: Text(
                           s.toString(),
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13.5,
                             color: AgentXColors.textSecondary,
                             height: 1.35,
@@ -821,7 +823,7 @@ class _AgentXLoadingOverlayState extends State<AgentXLoadingOverlay>
               child: Text(
                 displayLabel,
                 key: ValueKey(displayLabel),
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w700,
                   color: AgentXColors.textPrimary,
@@ -904,12 +906,12 @@ class _OrbitalArcPainter extends CustomPainter {
 /// Compact 3-dot wave loader for buttons and inline status states.
 class AgentXPulseDots extends StatefulWidget {
   final double size;
-  final Color color;
+  final Color? color;
 
   const AgentXPulseDots({
     super.key,
     this.size = 6,
-    this.color = AgentXColors.cyan,
+    this.color,
   });
 
   @override
@@ -953,7 +955,7 @@ class _AgentXPulseDotsState extends State<AgentXPulseDots>
               height: widget.size * scale,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: widget.color.withValues(alpha: opacity),
+                color: (widget.color ?? AgentXColors.cyan).withValues(alpha: opacity),
               ),
             );
           }),

@@ -4,16 +4,24 @@ import 'package:flutter/services.dart';
 import 'screens/home_shell.dart';
 import 'theme.dart';
 
-void main() {
-  WidgetsFlutterBinding.ensureInitialized();
+final ValueNotifier<bool> agentXDarkMode = ValueNotifier<bool>(true);
+
+void applySystemBarStyle(bool isDark) {
+  AgentXColors.isDark = isDark;
   SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
+    SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
-      statusBarIconBrightness: Brightness.light,
+      statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
       systemNavigationBarColor: AgentXColors.navBar,
-      systemNavigationBarIconBrightness: Brightness.light,
+      systemNavigationBarIconBrightness:
+          isDark ? Brightness.light : Brightness.dark,
     ),
   );
+}
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  applySystemBarStyle(true);
   runApp(const AgentXApp());
 }
 
@@ -22,11 +30,17 @@ class AgentXApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'AgentX',
-      debugShowCheckedModeBanner: false,
-      theme: buildAgentXTheme(),
-      home: const HomeShell(),
+    return ValueListenableBuilder<bool>(
+      valueListenable: agentXDarkMode,
+      builder: (context, isDark, _) {
+        applySystemBarStyle(isDark);
+        return MaterialApp(
+          title: 'AgentX',
+          debugShowCheckedModeBanner: false,
+          theme: buildAgentXTheme(isDark: isDark),
+          home: const HomeShell(),
+        );
+      },
     );
   }
 }
