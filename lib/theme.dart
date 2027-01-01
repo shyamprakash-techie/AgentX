@@ -1,25 +1,26 @@
 import 'package:flutter/material.dart';
 
-/// AgentX Pure Black AMOLED Theme
+/// AgentX Matte Emerald — Pure Black OLED Theme
 class AgentXColors {
   AgentXColors._();
 
   static const Color canvas = Color(0xFF000000);
-  static const Color navBar = Color(0xFF050507);
-  static const Color card = Color(0xFF0E0E11);
-  static const Color elevated = Color(0xFF17171C);
-  static const Color border = Color(0xFF27272F);
-  static const Color borderSoft = Color(0xFF1F1F26);
+  static const Color navBar = Color(0xFF050606);
+  static const Color card = Color(0xFF0C0E0D);
+  static const Color elevated = Color(0xFF141816);
+  static const Color border = Color(0xFF232A27);
+  static const Color borderSoft = Color(0xFF1A201D);
 
-  static const Color textPrimary = Color(0xFFFFFFFF);
-  static const Color textSecondary = Color(0xFFA1A1AA);
-  static const Color textMuted = Color(0xFF6E6E77);
+  static const Color textPrimary = Color(0xFFEDEDEB);
+  static const Color textSecondary = Color(0xFF9BA5A0);
+  static const Color textMuted = Color(0xFF636D68);
 
-  static const Color cyan = Color(0xFF2BD2DC);
-  static const Color blue = Color(0xFF4189FF);
-  static const Color verified = Color(0xFF34D399);
-  static const Color warn = Color(0xFFFBBF24);
-  static const Color error = Color(0xFFF87171);
+  // Matte emerald primary (replaces blue/cyan) & deep sage secondary
+  static const Color cyan = Color(0xFF4F9D7A); // matte emerald accent
+  static const Color blue = Color(0xFF33614D); // deep matte pine
+  static const Color verified = Color(0xFF5FB08A); // calm matte sage-green
+  static const Color warn = Color(0xFFB58062); // muted matte terracotta (no yellow)
+  static const Color error = Color(0xFFC26464); // muted matte rose
 }
 
 ThemeData buildAgentXTheme() {

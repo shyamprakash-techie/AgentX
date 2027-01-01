@@ -15,22 +15,63 @@ class AgentXLogo extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: AgentXColors.card,
+        color: const Color(0xFF0E1210),
         borderRadius: BorderRadius.circular(size * 0.28),
-        border: Border.all(color: AgentXColors.cyan.withValues(alpha: 0.55), width: 1.4),
-      ),
-      alignment: Alignment.center,
-      child: Text(
-        'AX',
-        style: TextStyle(
-          color: AgentXColors.cyan,
-          fontSize: size * 0.4,
-          fontWeight: FontWeight.w900,
-          letterSpacing: -0.8,
+        border: Border.all(
+          color: const Color(0xFF28322E),
+          width: 1.2,
         ),
+      ),
+      padding: EdgeInsets.all(size * 0.22),
+      child: CustomPaint(
+        painter: _AgentXMarkPainter(),
       ),
     );
   }
+}
+
+class _AgentXMarkPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final strokeW = w * 0.22;
+
+    final whiteStroke = Paint()
+      ..color = AgentXColors.textPrimary
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeW
+      ..strokeCap = StrokeCap.round;
+
+    final emeraldStroke = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.bottomLeft,
+        end: Alignment.topRight,
+        colors: [AgentXColors.blue, AgentXColors.verified],
+      ).createShader(Rect.fromLTWH(0, 0, w, h))
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeW
+      ..strokeCap = StrokeCap.round;
+
+    // Interlocked geometric X mark
+    canvas.drawLine(Offset(w * 0.14, h * 0.14), Offset(w * 0.86, h * 0.86), whiteStroke);
+    canvas.drawLine(Offset(w * 0.14, h * 0.86), Offset(w * 0.86, h * 0.14), emeraldStroke);
+
+    // Subtle matte center node for crisp precision depth
+    canvas.drawCircle(
+      Offset(w * 0.5, h * 0.5),
+      w * 0.145,
+      Paint()..color = const Color(0xFF0E1210),
+    );
+    canvas.drawCircle(
+      Offset(w * 0.5, h * 0.5),
+      w * 0.08,
+      Paint()..color = AgentXColors.cyan,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class StatusBadge extends StatelessWidget {
@@ -107,22 +148,99 @@ class ProgressRing extends StatelessWidget {
   Widget build(BuildContext context) {
     final activeColor =
         color ?? (percent == 100 ? AgentXColors.verified : AgentXColors.cyan);
-    return SizedBox(
-      width: size,
-      height: size,
-      child: CustomPaint(
-        painter: _RingPainter(percent / 100.0, activeColor),
-        child: Center(
-          child: Text(
-            '$percent%',
-            style: TextStyle(
-              color: AgentXColors.textPrimary,
-              fontWeight: FontWeight.w800,
-              fontSize: size * 0.23,
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: (percent / 100.0).clamp(0.0, 1.0)),
+      duration: const Duration(milliseconds: 520),
+      curve: Curves.easeOutCubic,
+      builder: (context, animatedVal, _) {
+        final shown = (animatedVal * 100).round();
+        return SizedBox(
+          width: size,
+          height: size,
+          child: CustomPaint(
+            painter: _RingPainter(animatedVal, activeColor),
+            child: Center(
+              child: Text(
+                '$shown%',
+                style: TextStyle(
+                  color: AgentXColors.textPrimary,
+                  fontWeight: FontWeight.w800,
+                  fontSize: size * 0.23,
+                ),
+              ),
             ),
           ),
+        );
+      },
+    );
+  }
+}
+
+class AnimatedProgressBar extends StatelessWidget {
+  final double value;
+  final double height;
+  final Color color;
+
+  const AnimatedProgressBar({
+    super.key,
+    required this.value,
+    this.height = 5,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final clamped = value.clamp(0.0, 1.0);
+    return Container(
+      height: height,
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: AgentXColors.elevated,
+        borderRadius: BorderRadius.circular(99),
+      ),
+      alignment: Alignment.centerLeft,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(end: clamped),
+        duration: const Duration(milliseconds: 480),
+        curve: Curves.easeOutCubic,
+        builder: (context, v, _) {
+          return FractionallySizedBox(
+            widthFactor: v,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 300),
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(99),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class FadeSlideIn extends StatelessWidget {
+  final Widget child;
+  final int index;
+
+  const FadeSlideIn({super.key, required this.child, this.index = 0});
+
+  @override
+  Widget build(BuildContext context) {
+    final ms = 220 + (index.clamp(0, 6) * 45);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.0, end: 1.0),
+      duration: Duration(milliseconds: ms),
+      curve: Curves.easeOutCubic,
+      builder: (context, v, c) => Opacity(
+        opacity: v,
+        child: Transform.translate(
+          offset: Offset(0, (1 - v) * 10),
+          child: c,
         ),
       ),
+      child: child,
     );
   }
 }
@@ -601,3 +719,247 @@ class ArtifactPanel extends StatelessWidget {
     }
   }
 }
+
+/// Sleek matte-emerald animated full-screen loader with orbital arc,
+/// pulsing halo, cycling action labels, and bouncing dots.
+class AgentXLoadingOverlay extends StatefulWidget {
+  final String? label;
+  final bool showBackdrop;
+
+  const AgentXLoadingOverlay({
+    super.key,
+    this.label,
+    this.showBackdrop = true,
+  });
+
+  @override
+  State<AgentXLoadingOverlay> createState() => _AgentXLoadingOverlayState();
+}
+
+class _AgentXLoadingOverlayState extends State<AgentXLoadingOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  static const _messages = [
+    'Understanding your goal...',
+    'Building your plan...',
+    'Preparing your steps...',
+    'Organizing your checklist...',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2400),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final content = AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, _) {
+        final t = _ctrl.value;
+        final pulse = (math.sin(t * 2 * math.pi) + 1) / 2;
+        final msgIndex = (t * _messages.length).floor() % _messages.length;
+        final displayLabel = widget.label ?? _messages[msgIndex];
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 112,
+              height: 112,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  // Expanding matte-emerald pulse ring
+                  Container(
+                    width: 72 + (pulse * 34),
+                    height: 72 + (pulse * 34),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: AgentXColors.cyan
+                            .withValues(alpha: (1 - pulse) * 0.35),
+                        width: 1.4,
+                      ),
+                    ),
+                  ),
+                  // Secondary soft halo
+                  Container(
+                    width: 68,
+                    height: 68,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AgentXColors.cyan
+                          .withValues(alpha: 0.06 + pulse * 0.06),
+                    ),
+                  ),
+                  // Rotating dual orbital arc
+                  Transform.rotate(
+                    angle: t * 2 * math.pi,
+                    child: CustomPaint(
+                      size: const Size(84, 84),
+                      painter: _OrbitalArcPainter(),
+                    ),
+                  ),
+                  const AgentXLogo(size: 46),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 280),
+              child: Text(
+                displayLabel,
+                key: ValueKey(displayLabel),
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: AgentXColors.textPrimary,
+                  letterSpacing: -0.2,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            const AgentXPulseDots(size: 7),
+          ],
+        );
+      },
+    );
+
+    if (!widget.showBackdrop) {
+      return Center(child: content);
+    }
+
+    return Container(
+      color: AgentXColors.canvas.withValues(alpha: 0.90),
+      child: Center(
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 36),
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 30),
+          decoration: BoxDecoration(
+            color: AgentXColors.card,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: AgentXColors.border),
+          ),
+          child: content,
+        ),
+      ),
+    );
+  }
+}
+
+class _OrbitalArcPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.width / 2 - 3;
+
+    final track = Paint()
+      ..color = AgentXColors.border
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.0;
+    canvas.drawCircle(center, radius, track);
+
+    final primaryArc = Paint()
+      ..color = AgentXColors.cyan
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.8
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -math.pi / 2,
+      math.pi * 0.65,
+      false,
+      primaryArc,
+    );
+
+    final secondaryArc = Paint()
+      ..color = AgentXColors.verified.withValues(alpha: 0.55)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      math.pi * 0.65,
+      math.pi * 0.35,
+      false,
+      secondaryArc,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Compact 3-dot wave loader for buttons and inline status states.
+class AgentXPulseDots extends StatefulWidget {
+  final double size;
+  final Color color;
+
+  const AgentXPulseDots({
+    super.key,
+    this.size = 6,
+    this.color = AgentXColors.cyan,
+  });
+
+  @override
+  State<AgentXPulseDots> createState() => _AgentXPulseDotsState();
+}
+
+class _AgentXPulseDotsState extends State<AgentXPulseDots>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, _) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: List.generate(3, (i) {
+            final phase = (_ctrl.value + i * 0.22) % 1.0;
+            final wave = math.sin(phase * math.pi);
+            final scale = 0.65 + wave * 0.45;
+            final opacity = 0.32 + wave * 0.68;
+            return Container(
+              margin: EdgeInsets.symmetric(horizontal: widget.size * 0.45),
+              width: widget.size * scale,
+              height: widget.size * scale,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: widget.color.withValues(alpha: opacity),
+              ),
+            );
+          }),
+        );
+      },
+    );
+  }
+}
+

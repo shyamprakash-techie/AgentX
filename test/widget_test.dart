@@ -1,5 +1,5 @@
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:agentx/main.dart';
 
@@ -12,6 +12,7 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'loadState') return null;
+      if (call.method == 'sharePdfReport') return 'AgentX_Report.pdf';
       return true;
     });
   });
@@ -21,11 +22,20 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
-  testWidgets('AgentX v1.1 divided Execute checklist works cleanly', (tester) async {
+  testWidgets('AgentX onboarding, greeting, and divided Execute flow', (tester) async {
     await tester.pumpWidget(const AgentXApp());
     await tester.pumpAndSettle();
 
-    expect(find.text('AgentX'), findsOneWidget);
+    // First-run name onboarding
+    expect(find.text('Welcome to AgentX'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Shyam');
+    await tester.pump();
+    await tester.tap(find.text('Get Started'));
+    await tester.pumpAndSettle();
+
+    // Personalized greeting on Missions tab
+    expect(find.text('Hey Shyam'), findsOneWidget);
+    expect(find.text('These are your missions'), findsOneWidget);
     expect(find.text('Python Exam Prep'), findsOneWidget);
 
     // Go to Execute -> Checklist division
@@ -35,7 +45,11 @@ void main() {
     expect(find.text('Plan & Tools'), findsOneWidget);
     expect(find.text('Report'), findsOneWidget);
     expect(find.text('PENDING (4)'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('COMPLETED (2)'), 200, scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(
+      find.text('COMPLETED (2)'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('COMPLETED (2)'), findsOneWidget);
 
     // Switch to Plan & Tools division
@@ -47,6 +61,6 @@ void main() {
     // Switch to Report division
     await tester.tap(find.text('Report').first);
     await tester.pumpAndSettle();
-    expect(find.text('Share Report'), findsOneWidget);
+    expect(find.text('Export PDF'), findsOneWidget);
   });
 }

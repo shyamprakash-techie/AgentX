@@ -20,12 +20,13 @@ class _HomeShellState extends State<HomeShell> {
   int _executeSection = 0; // 0 = Checklist, 1 = Plan & Tools, 2 = Report
   bool _loading = true;
   bool _busy = false;
-  String _busyLabel = 'Working...';
   List<Mission> _missions = [];
   String? _selectedMissionId;
   String _logFilter = 'ALL';
   String _geminiKey = '';
   String _geminiModel = '';
+  String _userName = '';
+  final TextEditingController _nameCtrl = TextEditingController();
   final Map<String, bool> _checklistState = {};
   final Map<String, int> _quizAnswers = {};
 
@@ -55,6 +56,7 @@ class _HomeShellState extends State<HomeShell> {
         _selectedMissionId = decoded['selectedMissionId'] as String?;
         _geminiKey = decoded['geminiKey'] as String? ?? '';
         _geminiModel = decoded['geminiModel'] as String? ?? '';
+        _userName = (decoded['userName'] as String? ?? '').trim();
         (decoded['checklistState'] as Map? ?? {}).forEach((k, v) {
           _checklistState[k.toString()] = v == true;
         });
@@ -78,16 +80,75 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _persist() async {
     final payload = jsonEncode({
       'missions': _missions.map((m) => m.toJson()).toList(),
       'selectedMissionId': _selectedMissionId,
       'geminiKey': _geminiKey,
       'geminiModel': _geminiModel,
+      'userName': _userName,
       'checklistState': _checklistState,
       'quizAnswers': _quizAnswers,
     });
     await PlatformBridge.saveState(payload);
+  }
+
+  Future<void> _saveUserName(String raw) async {
+    final cleaned = raw.trim();
+    if (cleaned.isEmpty) return;
+    setState(() => _userName = cleaned);
+    await _persist();
+  }
+
+  Future<void> _openEditNameDialog() async {
+    final ctrl = TextEditingController(text: _userName);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text(
+          'Your Name',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        content: TextField(
+          controller: ctrl,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(
+            labelText: 'Name',
+            hintText: 'e.g., Shyam',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AgentXColors.cyan,
+              foregroundColor: Colors.black,
+            ),
+            onPressed: () {
+              if (ctrl.text.trim().isEmpty) return;
+              Navigator.pop(ctx, true);
+            },
+            child: const Text(
+              'Save',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (saved == true && ctrl.text.trim().isNotEmpty) {
+      await _saveUserName(ctrl.text);
+      _toast('Updated name to ${ctrl.text.trim()}.');
+    }
   }
 
   void _toast(String message) {
@@ -109,7 +170,7 @@ class _HomeShellState extends State<HomeShell> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           title: const Text(
-            'Gemini AI Setup',
+            'AI Planner Setup',
             style: TextStyle(fontWeight: FontWeight.w800),
           ),
           content: SingleChildScrollView(
@@ -118,7 +179,7 @@ class _HomeShellState extends State<HomeShell> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Paste your Google AI Studio key so AgentX can create custom plans for ANY goal you enter.',
+                  'Paste your API key so AgentX can build custom plans for any goal you enter.',
                   style: TextStyle(
                     fontSize: 13,
                     color: AgentXColors.textSecondary,
@@ -130,7 +191,7 @@ class _HomeShellState extends State<HomeShell> {
                   controller: ctrl,
                   obscureText: true,
                   decoration: const InputDecoration(
-                    labelText: 'Gemini API Key',
+                    labelText: 'API Key',
                     hintText: 'AIza...',
                   ),
                 ),
@@ -163,14 +224,7 @@ class _HomeShellState extends State<HomeShell> {
                             });
                           },
                     icon: testing
-                        ? const SizedBox(
-                            width: 15,
-                            height: 15,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: AgentXColors.cyan,
-                            ),
-                          )
+                        ? const AgentXPulseDots(size: 5)
                         : const Icon(Icons.bolt_rounded, size: 17),
                     label: Text(
                       testing ? 'Testing connection...' : 'Test Connection',
@@ -272,9 +326,9 @@ class _HomeShellState extends State<HomeShell> {
       });
       await _persist();
       if (newKey.isEmpty) {
-        _toast('Gemini key cleared — using offline mode.');
+        _toast('API key cleared — using offline mode.');
       } else if (status?.ok == true) {
-        _toast('Gemini connected (${status!.model}).');
+        _toast('Connected and ready.');
       } else {
         _toast('Key saved. Tap Test Connection to verify anytime.');
       }
@@ -360,7 +414,7 @@ class _HomeShellState extends State<HomeShell> {
                               const SizedBox(width: 5),
                               Text(
                                 _geminiKey.isNotEmpty
-                                    ? 'Gemini AI On'
+                                    ? 'AI Ready'
                                     : 'Add AI Key',
                                 style: TextStyle(
                                   fontSize: 11,
@@ -499,9 +553,6 @@ class _HomeShellState extends State<HomeShell> {
     if (submitted == true && goalCtrl.text.trim().isNotEmpty) {
       setState(() {
         _busy = true;
-        _busyLabel = _geminiKey.isNotEmpty
-            ? 'Asking Gemini to build your plan...'
-            : 'Building your plan...';
       });
       final res = await AgentXEngine.createMissionWithFeedback(
         goal: goalCtrl.text.trim(),
@@ -901,7 +952,110 @@ class _HomeShellState extends State<HomeShell> {
     _toast('Mission deleted.');
   }
 
+  Future<void> _confirmDeleteTask(Mission mission, AgentTask task) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text(
+          'Delete task?',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        content: Text(
+          'Remove "${task.title}" from this mission?',
+          style: const TextStyle(
+            fontSize: 13.5,
+            color: AgentXColors.textSecondary,
+            height: 1.4,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AgentXColors.error,
+              foregroundColor: Colors.black,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Delete',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    final removedIdx = AgentXEngine.deleteTask(mission, task);
+    if (removedIdx == -1) return;
+    setState(() {});
+    await _persist();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 4),
+          content: Text('Deleted "${task.title}".'),
+          action: SnackBarAction(
+            label: 'Undo',
+            textColor: AgentXColors.cyan,
+            onPressed: () async {
+              AgentXEngine.restoreTask(mission, task, removedIdx);
+              setState(() {});
+              await _persist();
+            },
+          ),
+        ),
+      );
+  }
+
   Future<void> _resetDemo() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: AgentXColors.warn, size: 22),
+            SizedBox(width: 8),
+            Text(
+              'Reset demo data?',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ],
+        ),
+        content: const Text(
+          'Are you sure you want to reset? This will remove your current missions, checklists, and quiz answers and restore the default sample mission.',
+          style: TextStyle(
+            fontSize: 13.5,
+            color: AgentXColors.textSecondary,
+            height: 1.4,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AgentXColors.error,
+              foregroundColor: Colors.black,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Reset',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
     final seeded = await AgentXEngine.seedDemoMission();
     setState(() {
       _missions = [seeded];
@@ -919,14 +1073,85 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     if (_loading) {
       return const Scaffold(
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AgentXLogo(size: 56),
-              SizedBox(height: 16),
-              CircularProgressIndicator(color: AgentXColors.cyan),
-            ],
+        body: AgentXLoadingOverlay(
+          label: 'Preparing AgentX...',
+          showBackdrop: false,
+        ),
+      );
+    }
+
+    if (_userName.isEmpty) {
+      return Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+              child: FadeSlideIn(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const AgentXLogo(size: 62),
+                    const SizedBox(height: 24),
+                    const Text(
+                      'Welcome to AgentX',
+                      style: TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.6,
+                        color: AgentXColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Turn any goal into an actionable checklist and track every step cleanly.',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: AgentXColors.textSecondary,
+                        height: 1.45,
+                      ),
+                    ),
+                    const SizedBox(height: 28),
+                    TextField(
+                      controller: _nameCtrl,
+                      textCapitalization: TextCapitalization.words,
+                      textInputAction: TextInputAction.done,
+                      onChanged: (_) => setState(() {}),
+                      onSubmitted: (val) => _saveUserName(val),
+                      decoration: const InputDecoration(
+                        labelText: 'What should we call you?',
+                        hintText: 'Enter your name',
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AgentXColors.cyan,
+                          foregroundColor: Colors.black,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onPressed: _nameCtrl.text.trim().isEmpty
+                            ? null
+                            : () => _saveUserName(_nameCtrl.text),
+                        icon: const Icon(Icons.arrow_forward_rounded, size: 19),
+                        label: const Text(
+                          'Get Started',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
       );
@@ -936,36 +1161,33 @@ class _HomeShellState extends State<HomeShell> {
       body: SafeArea(
         child: Stack(
           children: [
-            IndexedStack(
-              index: _tab,
-              children: [
-                _buildMissionsTab(),
-                _buildExecuteTab(),
-                _buildLogsTab(),
-                _buildSystemTab(),
-              ],
-            ),
-            if (_busy)
-              Container(
-                color: Colors.black.withValues(alpha: 0.78),
-                child: Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const CircularProgressIndicator(color: AgentXColors.cyan),
-                      const SizedBox(height: 14),
-                      Text(
-                        _busyLabel,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: AgentXColors.textPrimary,
-                        ),
-                      ),
-                    ],
-                  ),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, anim) => FadeTransition(
+                opacity: anim,
+                child: SlideTransition(
+                  position: Tween<Offset>(
+                    begin: const Offset(0, 0.015),
+                    end: Offset.zero,
+                  ).animate(anim),
+                  child: child,
                 ),
               ),
+              child: KeyedSubtree(
+                key: ValueKey('main-tab-$_tab'),
+                child: _tab == 0
+                    ? _buildMissionsTab()
+                    : _tab == 1
+                        ? _buildExecuteTab()
+                        : _tab == 2
+                            ? _buildLogsTab()
+                            : _buildSystemTab(),
+              ),
+            ),
+            if (_busy)
+              const AgentXLoadingOverlay(),
           ],
         ),
       ),
@@ -1024,16 +1246,31 @@ class _HomeShellState extends State<HomeShell> {
       children: [
         Row(
           children: [
-            const AgentXLogo(size: 38),
+            const AgentXLogo(size: 40),
             const SizedBox(width: 12),
-            const Expanded(
-              child: Text(
-                'AgentX',
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.5,
-                ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Hey $_userName',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.5,
+                    ),
+                  ),
+                  const Text(
+                    'These are your missions',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AgentXColors.textSecondary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
               ),
             ),
             InkWell(
@@ -1062,7 +1299,7 @@ class _HomeShellState extends State<HomeShell> {
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      _geminiKey.isNotEmpty ? 'Gemini On' : 'Add AI Key',
+                      _geminiKey.isNotEmpty ? 'AI Ready' : 'AI Setup',
                       style: const TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w700,
@@ -1191,20 +1428,14 @@ class _HomeShellState extends State<HomeShell> {
                           ],
                         ),
                         const SizedBox(height: 14),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(99),
-                          child: LinearProgressIndicator(
-                            value: m.progressPercent / 100,
-                            minHeight: 5,
-                            backgroundColor: AgentXColors.elevated,
-                            valueColor: AlwaysStoppedAnimation(
-                              m.failedTasks > 0
-                                  ? AgentXColors.error
-                                  : m.progressPercent == 100
-                                      ? AgentXColors.verified
-                                      : AgentXColors.cyan,
-                            ),
-                          ),
+                        AnimatedProgressBar(
+                          value: m.progressPercent / 100,
+                          height: 5.5,
+                          color: m.failedTasks > 0
+                              ? AgentXColors.error
+                              : m.progressPercent == 100
+                                  ? AgentXColors.verified
+                                  : AgentXColors.cyan,
                         ),
                         const SizedBox(height: 10),
                         Row(
@@ -1289,13 +1520,18 @@ class _HomeShellState extends State<HomeShell> {
                 ),
               ),
               IconButton(
-                tooltip: 'Share Report',
-                onPressed: () => PlatformBridge.shareText(
-                  title: 'AgentX — ${mission.title}',
-                  text: AgentXEngine.buildMarkdownReport(mission),
-                ),
+                tooltip: 'Export PDF Report',
+                onPressed: () async {
+                  final name = await PlatformBridge.sharePdfReport(
+                    mission: mission,
+                    typeLabel: toolShortLabel,
+                  );
+                  if (name == null) {
+                    _toast('Could not generate PDF report.');
+                  }
+                },
                 icon: const Icon(
-                  Icons.ios_share_rounded,
+                  Icons.picture_as_pdf_rounded,
                   size: 20,
                   color: AgentXColors.textSecondary,
                 ),
@@ -1314,20 +1550,14 @@ class _HomeShellState extends State<HomeShell> {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(18, 12, 18, 8),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(99),
-            child: LinearProgressIndicator(
-              value: mission.progressPercent / 100,
-              minHeight: 5,
-              backgroundColor: AgentXColors.elevated,
-              valueColor: AlwaysStoppedAnimation(
-                mission.failedTasks > 0
-                    ? AgentXColors.error
-                    : mission.progressPercent == 100
-                        ? AgentXColors.verified
-                        : AgentXColors.cyan,
-              ),
-            ),
+          child: AnimatedProgressBar(
+            value: mission.progressPercent / 100,
+            height: 5.5,
+            color: mission.failedTasks > 0
+                ? AgentXColors.error
+                : mission.progressPercent == 100
+                    ? AgentXColors.verified
+                    : AgentXColors.cyan,
           ),
         ),
         // Segmented Divisions
@@ -1350,11 +1580,26 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ),
         Expanded(
-          child: _executeSection == 0
-              ? _buildChecklistSection(mission)
-              : _executeSection == 1
-                  ? _buildPlanToolsSection(mission)
-                  : _buildReportSection(mission),
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, anim) => FadeTransition(
+              opacity: anim,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 0.02),
+                  end: Offset.zero,
+                ).animate(anim),
+                child: child,
+              ),
+            ),
+            child: _executeSection == 0
+                ? _buildChecklistSection(mission)
+                : _executeSection == 1
+                    ? _buildPlanToolsSection(mission)
+                    : _buildReportSection(mission),
+          ),
         ),
       ],
     );
@@ -1366,23 +1611,26 @@ class _HomeShellState extends State<HomeShell> {
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
         onTap: () => setState(() => _executeSection = index),
-        child: Container(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
           padding: const EdgeInsets.symmetric(vertical: 9),
           decoration: BoxDecoration(
             color: active ? AgentXColors.elevated : Colors.transparent,
             borderRadius: BorderRadius.circular(10),
-            border: active
-                ? Border.all(color: AgentXColors.border)
-                : null,
+            border: Border.all(
+              color: active ? AgentXColors.border : Colors.transparent,
+            ),
           ),
           alignment: Alignment.center,
-          child: Text(
-            label,
+          child: AnimatedDefaultTextStyle(
+            duration: const Duration(milliseconds: 180),
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: active ? FontWeight.w800 : FontWeight.w600,
               color: active ? AgentXColors.textPrimary : AgentXColors.textMuted,
             ),
+            child: Text(label),
           ),
         ),
       ),
@@ -1546,27 +1794,39 @@ class _HomeShellState extends State<HomeShell> {
             onTap: isFailed
                 ? () => _recoverOne(mission, task)
                 : () => _toggleCheckbox(mission, task, !isDone),
+            onLongPress: () => _confirmDeleteTask(mission, task),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 16, 10, 16),
-              child: Icon(
-                isDone
-                    ? Icons.check_box_rounded
-                    : isFailed
-                        ? Icons.error_outline_rounded
-                        : Icons.check_box_outline_blank_rounded,
-                size: 26,
-                color: isDone
-                    ? AgentXColors.verified
-                    : isFailed
-                        ? AgentXColors.error
-                        : AgentXColors.textMuted,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 240),
+                switchInCurve: Curves.easeOutBack,
+                switchOutCurve: Curves.easeIn,
+                transitionBuilder: (child, anim) => ScaleTransition(
+                  scale: anim,
+                  child: FadeTransition(opacity: anim, child: child),
+                ),
+                child: Icon(
+                  isDone
+                      ? Icons.check_box_rounded
+                      : isFailed
+                          ? Icons.error_outline_rounded
+                          : Icons.check_box_outline_blank_rounded,
+                  key: ValueKey('${task.id}-${task.status}'),
+                  size: 26,
+                  color: isDone
+                      ? AgentXColors.verified
+                      : isFailed
+                          ? AgentXColors.error
+                          : AgentXColors.textMuted,
+                ),
               ),
             ),
           ),
-          // Task body (tapping opens full result / artifact sheet)
+          // Task body (tap opens details, long-press deletes)
           Expanded(
             child: InkWell(
               onTap: () => _openStepDetailSheet(mission, task),
+              onLongPress: () => _confirmDeleteTask(mission, task),
               borderRadius: BorderRadius.circular(12),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(0, 13, 4, 13),
@@ -1633,11 +1893,32 @@ class _HomeShellState extends State<HomeShell> {
             color: AgentXColors.elevated,
             onSelected: (action) {
               if (action == 'open') _openStepDetailSheet(mission, task);
+              if (action == 'calendar') {
+                final rawOffset = task.artifact?.content['offsetHours'] ??
+                    task.toolParams['offsetHours'] ??
+                    task.toolParams['offset_hours'];
+                final rawDur = task.artifact?.content['durationMinutes'] ??
+                    task.toolParams['durationMinutes'] ??
+                    task.toolParams['duration_minutes'];
+                final offsetHours = rawOffset is num ? rawOffset.round() : 12;
+                final durationMinutes = rawDur is num ? rawDur.round() : 45;
+                PlatformBridge.addToCalendar(
+                  title: 'AgentX: ${task.title}',
+                  description:
+                      '${mission.title} (${task.dayLabel}) — ${task.description}',
+                  offsetHours: offsetHours,
+                  durationMinutes: durationMinutes,
+                );
+                _toast('Opening calendar...');
+              }
               if (action == 'fail') {
                 _executeOne(mission, task, fail: true, openSheet: false);
               }
               if (action == 'toggle') {
                 _toggleCheckbox(mission, task, !isDone);
+              }
+              if (action == 'delete') {
+                _confirmDeleteTask(mission, task);
               }
             },
             itemBuilder: (_) => [
@@ -1647,10 +1928,39 @@ class _HomeShellState extends State<HomeShell> {
                 child: Text(isDone ? 'Mark pending' : 'Mark completed'),
               ),
               const PopupMenuItem(
+                value: 'calendar',
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.event_available_rounded,
+                      size: 18,
+                      color: AgentXColors.cyan,
+                    ),
+                    SizedBox(width: 8),
+                    Text('Add to calendar'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
                 value: 'fail',
                 child: Text(
                   'Simulate failure',
-                  style: TextStyle(color: AgentXColors.error),
+                  style: TextStyle(color: AgentXColors.warn),
+                ),
+              ),
+              const PopupMenuDivider(),
+              const PopupMenuItem(
+                value: 'delete',
+                child: Row(
+                  children: [
+                    Icon(Icons.delete_outline_rounded,
+                        size: 18, color: AgentXColors.error),
+                    SizedBox(width: 8),
+                    Text(
+                      'Delete task',
+                      style: TextStyle(color: AgentXColors.error),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -1667,7 +1977,7 @@ class _HomeShellState extends State<HomeShell> {
       (
         '02',
         'Plan',
-        '${mission.totalTasks} tasks via ${mission.plannerMode == "gemini" ? "Gemini AI" : "Smart Offline Planner"}.',
+        'Created ${mission.totalTasks} tasks for your goal.',
         true,
       ),
       (
@@ -1977,13 +2287,18 @@ class _HomeShellState extends State<HomeShell> {
                           backgroundColor: AgentXColors.cyan,
                           foregroundColor: Colors.black,
                         ),
-                        onPressed: () => PlatformBridge.shareText(
-                          title: 'AgentX Report — ${mission.title}',
-                          text: AgentXEngine.buildMarkdownReport(mission),
-                        ),
-                        icon: const Icon(Icons.ios_share_rounded, size: 15),
+                        onPressed: () async {
+                          final name = await PlatformBridge.sharePdfReport(
+                            mission: mission,
+                            typeLabel: toolShortLabel,
+                          );
+                          if (name == null) {
+                            _toast('Could not generate PDF report.');
+                          }
+                        },
+                        icon: const Icon(Icons.picture_as_pdf_rounded, size: 16),
                         label: const Text(
-                          'Share Report',
+                          'Export PDF',
                           style: TextStyle(fontWeight: FontWeight.w800),
                         ),
                       ),
@@ -2267,7 +2582,7 @@ class _HomeShellState extends State<HomeShell> {
                     ),
                     const SizedBox(width: 8),
                     const Text(
-                      'Google Gemini API',
+                      'AI Planner',
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
@@ -2278,8 +2593,8 @@ class _HomeShellState extends State<HomeShell> {
                 const SizedBox(height: 8),
                 Text(
                   _geminiKey.isNotEmpty
-                      ? 'Key saved on device${_geminiModel.isNotEmpty ? " · $_geminiModel" : ""}. Tap below to test or update.'
-                      : 'Add your Google AI Studio key so AgentX generates custom plans for any goal you type.',
+                      ? 'Ready on device. Tap below to test or update your key.'
+                      : 'Add an API key so AgentX builds custom plans for any goal you type.',
                   style: const TextStyle(
                     fontSize: 13,
                     color: AgentXColors.textSecondary,
@@ -2302,13 +2617,39 @@ class _HomeShellState extends State<HomeShell> {
                     label: Text(
                       _geminiKey.isNotEmpty
                           ? 'Manage & Test Key'
-                          : 'Add Gemini Key',
+                          : 'Add AI Key',
                       style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
                   ),
                 ),
               ],
             ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: ListTile(
+            leading: const Icon(
+              Icons.person_outline_rounded,
+              color: AgentXColors.cyan,
+            ),
+            title: const Text(
+              'Your Name',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            subtitle: Text(
+              _userName.isNotEmpty ? _userName : 'Tap to set your name',
+              style: const TextStyle(
+                fontSize: 12,
+                color: AgentXColors.textMuted,
+              ),
+            ),
+            trailing: const Icon(
+              Icons.edit_outlined,
+              size: 18,
+              color: AgentXColors.textMuted,
+            ),
+            onTap: _openEditNameDialog,
           ),
         ),
         const SizedBox(height: 12),

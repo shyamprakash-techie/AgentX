@@ -174,12 +174,12 @@ class AgentXEngine {
       return 'Invalid or unauthorized API key (HTTP $statusCode).';
     }
     if (statusCode == 404) {
-      return 'Gemini model not found (HTTP 404).';
+      return 'AI model unavailable (HTTP 404).';
     }
     if (statusCode == 429) {
       return 'Rate limit or quota reached (HTTP 429).';
     }
-    return 'Gemini request failed (HTTP $statusCode).';
+    return 'Planner request failed (HTTP $statusCode).';
   }
 
   /// Auto-discovers active Flash/Gemini models supported by this API key.
@@ -233,7 +233,7 @@ class AgentXEngine {
     if (apiKey.isEmpty) {
       return const GeminiTestResult(
         ok: false,
-        message: 'Please paste your Gemini API key first.',
+        message: 'Please paste your API key first.',
       );
     }
 
@@ -243,7 +243,7 @@ class AgentXEngine {
       ...discovered.where((m) => !_preferredModels.contains(m)).take(4),
     ];
 
-    String lastError = 'Could not reach Gemini API.';
+    String lastError = 'Could not reach AI planner.';
     for (final model in candidates) {
       HttpClient? client;
       try {
@@ -270,7 +270,7 @@ class AgentXEngine {
           return GeminiTestResult(
             ok: true,
             model: model,
-            message: 'Connected to $model',
+            message: 'Connected and ready.',
           );
         }
         lastError = _extractErrorMessage(resp.statusCode, bodyStr);
@@ -313,9 +313,9 @@ class AgentXEngine {
         plan = gem.plan;
         plannerMode = 'gemini';
         modelUsed = gem.modelUsed;
-        notice = 'Planned with Gemini (${gem.modelUsed}).';
+        notice = 'Your plan is ready.';
       } else {
-        notice = 'Gemini unavailable (${gem.error ?? "unknown error"}) — used offline planner instead.';
+        notice = 'Could not create custom plan (${gem.error ?? "connection error"}) — built an offline plan instead.';
       }
     }
     plan ??= _smartLocalPlanner(goal, horizonDays);
@@ -362,8 +362,8 @@ class AgentXEngine {
         stage: 'PLAN',
         level: 'success',
         message: plannerMode == 'gemini'
-            ? 'Created ${tasks.length} tailored steps using Gemini ($modelUsed).'
-            : 'Created ${tasks.length} steps using offline Smart Planner.',
+            ? 'Created ${tasks.length} tailored steps for your goal.'
+            : 'Created ${tasks.length} steps for your goal.',
         durationMs: elapsed,
         timestamp: _shortTime(),
       ),
@@ -498,7 +498,7 @@ Make every step genuinely useful and specific to "$goal". Avoid generic filler.
       ...discovered.where((m) => !_preferredModels.contains(m)).take(4),
     ];
 
-    String lastError = 'Could not connect to Gemini API.';
+    String lastError = 'Could not connect to AI planner.';
     for (final model in candidates) {
       HttpClient? client;
       try {
@@ -537,7 +537,7 @@ Make every step genuinely useful and specific to "$goal". Avoid generic filler.
         final body = jsonDecode(bodyStr) as Map<String, dynamic>;
         final candidatesList = body['candidates'] as List<dynamic>? ?? [];
         if (candidatesList.isEmpty) {
-          lastError = 'Gemini returned an empty response.';
+          lastError = 'Planner returned an empty response.';
           continue;
         }
         final parts = (candidatesList.first['content']?['parts'] as List<dynamic>? ?? []);
@@ -545,7 +545,7 @@ Make every step genuinely useful and specific to "$goal". Avoid generic filler.
         final parsed = jsonDecode(_stripJsonFences(rawText)) as Map<String, dynamic>;
         final tasks = parsed['tasks'] as List<dynamic>? ?? [];
         if (tasks.isEmpty) {
-          lastError = 'Gemini returned no tasks.';
+          lastError = 'Planner returned no tasks.';
           continue;
         }
 
@@ -611,7 +611,7 @@ Make every step genuinely useful and specific to "$goal". Avoid generic filler.
               'Goal: $cleanGoal',
               'Target timeline: $days day${days == 1 ? "" : "s"}.',
               'Start with the highest-impact step first while energy is fresh.',
-              'Add your Gemini API key in System for fully custom AI-generated plans.',
+              'Add your API key in Settings for fully custom generated plans.',
             ],
           },
         },
@@ -1217,6 +1217,85 @@ Make every step genuinely useful and specific to "$goal". Avoid generic filler.
     return task;
   }
 
+  /// Removes a task from the mission and cleanly re-numbers remaining tasks.
+  static int deleteTask(Mission mission, AgentTask task) {
+    final idx = mission.tasks.indexWhere((t) => t.id == task.id);
+    if (idx == -1) return -1;
+    mission.tasks.removeAt(idx);
+    for (var i = 0; i < mission.tasks.length; i++) {
+      final t = mission.tasks[i];
+      if (t.order != i + 1) {
+        mission.tasks[i] = AgentTask(
+          id: t.id,
+          order: i + 1,
+          dayLabel: t.dayLabel,
+          title: t.title,
+          description: t.description,
+          toolName: t.toolName,
+          toolParams: t.toolParams,
+          status: t.status,
+          attempts: t.attempts,
+          simulateFailOnce: t.simulateFailOnce,
+          errorMessage: t.errorMessage,
+          artifact: t.artifact,
+          verification: t.verification,
+        );
+      }
+    }
+    if (mission.tasks.isNotEmpty &&
+        mission.verifiedTasks == mission.totalTasks) {
+      mission.activeStage = 'REPORT';
+    } else if (mission.failedTasks > 0) {
+      mission.activeStage = 'ADAPT';
+    } else {
+      mission.activeStage = 'EXECUTE';
+    }
+    mission.logs.insert(
+      0,
+      ExecutionLog(
+        id: _uid('log'),
+        missionId: mission.id,
+        missionTitle: mission.title,
+        stage: 'PLAN',
+        level: 'warning',
+        message: 'Deleted task "${task.title}".',
+        durationMs: 3,
+        timestamp: _shortTime(),
+      ),
+    );
+    return idx;
+  }
+
+  static void restoreTask(Mission mission, AgentTask task, int index) {
+    final safeIdx = index.clamp(0, mission.tasks.length);
+    mission.tasks.insert(safeIdx, task);
+    for (var i = 0; i < mission.tasks.length; i++) {
+      final t = mission.tasks[i];
+      if (t.order != i + 1) {
+        mission.tasks[i] = AgentTask(
+          id: t.id,
+          order: i + 1,
+          dayLabel: t.dayLabel,
+          title: t.title,
+          description: t.description,
+          toolName: t.toolName,
+          toolParams: t.toolParams,
+          status: t.status,
+          attempts: t.attempts,
+          simulateFailOnce: t.simulateFailOnce,
+          errorMessage: t.errorMessage,
+          artifact: t.artifact,
+          verification: t.verification,
+        );
+      }
+    }
+    mission.activeStage = mission.verifiedTasks == mission.totalTasks
+        ? 'REPORT'
+        : mission.failedTasks > 0
+            ? 'ADAPT'
+            : 'EXECUTE';
+  }
+
   static TaskArtifact _produceArtifact(String goal, AgentTask task) {
     final p = task.toolParams;
     switch (task.toolName) {
@@ -1453,7 +1532,7 @@ Make every step genuinely useful and specific to "$goal". Avoid generic filler.
       ..writeln()
       ..writeln('- **Goal:** ${mission.goal}')
       ..writeln('- **Category:** ${mission.category}')
-      ..writeln('- **Planner:** ${mission.plannerMode == "gemini" ? "Google Gemini" : "Offline Smart Planner"}')
+      ..writeln('- **Planner:** ${mission.plannerMode == "gemini" ? "Smart AI Planner" : "Offline Planner"}')
       ..writeln('- **Progress:** ${mission.verifiedTasks}/${mission.totalTasks} done (${mission.progressPercent}%)')
       ..writeln()
       ..writeln('## Steps');

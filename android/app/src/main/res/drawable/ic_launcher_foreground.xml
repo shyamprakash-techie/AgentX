@@ -5,37 +5,50 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Outer stylized badge -->
+    <!-- Subtle matte squircle inner tile -->
     <path
-        android:pathData="M54,20 L78,34 L78,62 L54,88 L30,62 L30,34 Z"
-        android:strokeWidth="4.5"
-        android:strokeLineJoin="round"
-        android:fillColor="#00000000">
+        android:pathData="M34,26 L74,26 Q82,26 82,34 L82,74 Q82,82 74,82 L34,82 Q26,82 26,74 L26,34 Q26,26 34,26 Z"
+        android:fillColor="#0E1210"
+        android:strokeWidth="1.8"
+        android:strokeColor="#28322E" />
+    <!-- Primary diagonal stroke (matte off-white) -->
+    <path
+        android:pathData="M38,38 L70,70"
+        android:strokeWidth="8.5"
+        android:strokeColor="#EDEDEB"
+        android:strokeLineCap="round" />
+    <!-- Cross emerald execution stroke (forms sharp X + upward momentum) -->
+    <path
+        android:pathData="M38,70 L70,38"
+        android:strokeWidth="8.5"
+        android:strokeLineCap="round">
         <aapt:attr name="android:strokeColor">
             <gradient
                 android:type="linear"
-                android:startX="30"
-                android:startY="20"
-                android:endX="78"
-                android:endY="88">
-                <item android:color="#2BD2DC" android:offset="0.0" />
-                <item android:color="#4189FF" android:offset="1.0" />
+                android:startX="38"
+                android:startY="70"
+                android:endX="70"
+                android:endY="38">
+                <item android:color="#33614D" android:offset="0.0" />
+                <item android:color="#5FB08A" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
-    <!-- Stylized A + Check glyph -->
+    <!-- Crisp obsidian cut at intersection for interlocked depth -->
     <path
-        android:pathData="M42,66 L54,36 L66,66"
-        android:strokeWidth="5.2"
-        android:strokeColor="#F1F6FF"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:fillColor="#00000000" />
+        android:pathData="M50,50 L58,58"
+        android:strokeWidth="2.4"
+        android:strokeColor="#0E1210"
+        android:strokeLineCap="round" />
+    <!-- Minimal matte emerald apex node -->
     <path
-        android:pathData="M46,56 L52.5,61.5 L67,46"
-        android:strokeWidth="4.8"
-        android:strokeColor="#5DDCA7"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:fillColor="#00000000" />
+        android:pathData="M70,32 A3.6,3.6 0 1,0 70,39.2 A3.6,3.6 0 1,0 70,32 Z"
+        android:fillColor="#5FB08A" />
+    <!-- Subtle inner dot balance -->
+    <path
+        android:pathData="M54,49.8 A4.2,4.2 0 1,0 54,58.2 A4.2,4.2 0 1,0 54,49.8 Z"
+        android:fillColor="#0E1210" />
+    <path
+        android:pathData="M54,51.6 A2.4,2.4 0 1,0 54,56.4 A2.4,2.4 0 1,0 54,51.6 Z"
+        android:fillColor="#4F9D7A" />
 </vector>
