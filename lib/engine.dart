@@ -207,11 +207,36 @@ String _buildIcs({
 
 class AgentXEngine {
   static const List<String> _preferredModels = [
-    'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
+    'gemini-2.5-flash',
     'gemini-flash-latest',
     'gemini-2.0-flash',
   ];
+
+  static String? _cachedWorkingModel;
+  static String? _cachedKeyHash;
+  static List<String>? _cachedDiscovered;
+
+  static void _rememberWorkingModel(String apiKey, String model) {
+    _cachedKeyHash = apiKey;
+    _cachedWorkingModel = model;
+  }
+
+  static List<String> _fastCandidates(String apiKey) {
+    final ordered = <String>[];
+    if (_cachedKeyHash == apiKey && _cachedWorkingModel != null) {
+      ordered.add(_cachedWorkingModel!);
+    }
+    for (final m in _preferredModels) {
+      if (!ordered.contains(m)) ordered.add(m);
+    }
+    if (_cachedKeyHash == apiKey && _cachedDiscovered != null) {
+      for (final m in _cachedDiscovered!.take(2)) {
+        if (!ordered.contains(m)) ordered.add(m);
+      }
+    }
+    return ordered;
+  }
 
   static String _extractErrorMessage(int statusCode, String bodyStr) {
     try {
@@ -235,17 +260,20 @@ class AgentXEngine {
     return 'Planner request failed (HTTP $statusCode).';
   }
 
-  /// Auto-discovers active Flash/Gemini models supported by this API key.
+  /// Auto-discovers active Flash/Gemini models supported by this API key (cached).
   static Future<List<String>> _discoverModels(String apiKey) async {
+    if (_cachedKeyHash == apiKey && _cachedDiscovered != null) {
+      return _cachedDiscovered!;
+    }
     HttpClient? client;
     try {
-      client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+      client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
       final uri = Uri.parse(
         'https://generativelanguage.googleapis.com/v1beta/models',
       );
       final req = await client.getUrl(uri);
       req.headers.set('x-goog-api-key', apiKey);
-      final resp = await req.close().timeout(const Duration(seconds: 12));
+      final resp = await req.close().timeout(const Duration(seconds: 6));
       if (resp.statusCode != 200) return const [];
       final bodyStr = await resp.transform(utf8.decoder).join();
       final body = jsonDecode(bodyStr) as Map<String, dynamic>;
@@ -265,13 +293,15 @@ class AgentXEngine {
           discovered.add(id);
         }
       }
-      // Prefer flash models first for speed & free-tier compatibility
+      // Prefer flash-lite / flash models first for speed & free-tier compatibility
       discovered.sort((a, b) {
-        final aFlash = a.contains('flash') ? 0 : 1;
-        final bFlash = b.contains('flash') ? 0 : 1;
-        if (aFlash != bFlash) return aFlash.compareTo(bFlash);
+        final aLite = a.contains('flash-lite') ? 0 : (a.contains('flash') ? 1 : 2);
+        final bLite = b.contains('flash-lite') ? 0 : (b.contains('flash') ? 1 : 2);
+        if (aLite != bLite) return aLite.compareTo(bLite);
         return b.compareTo(a);
       });
+      _cachedKeyHash = apiKey;
+      _cachedDiscovered = discovered;
       return discovered;
     } catch (_) {
       return const [];
@@ -290,17 +320,13 @@ class AgentXEngine {
       );
     }
 
-    final discovered = await _discoverModels(apiKey);
-    final candidates = <String>[
-      ..._preferredModels,
-      ...discovered.where((m) => !_preferredModels.contains(m)).take(4),
-    ];
+    final candidates = _fastCandidates(apiKey);
 
     String lastError = 'Could not reach AI planner.';
     for (final model in candidates) {
       HttpClient? client;
       try {
-        client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+        client = HttpClient()..connectionTimeout = const Duration(seconds: 7);
         final uri = Uri.parse(
           'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
         );
@@ -317,9 +343,10 @@ class AgentXEngine {
           ],
           'generationConfig': {'maxOutputTokens': 8},
         }));
-        final resp = await req.close().timeout(const Duration(seconds: 12));
+        final resp = await req.close().timeout(const Duration(seconds: 8));
         final bodyStr = await resp.transform(utf8.decoder).join();
         if (resp.statusCode == 200) {
+          _rememberWorkingModel(apiKey, model);
           return GeminiTestResult(
             ok: true,
             model: model,
@@ -344,7 +371,231 @@ class AgentXEngine {
         client?.close(force: true);
       }
     }
+    // Only hit /v1beta/models if every fast default model failed
+    final discovered = await _discoverModels(apiKey);
+    for (final model in discovered.where((m) => !candidates.contains(m)).take(3)) {
+      HttpClient? client;
+      try {
+        client = HttpClient()..connectionTimeout = const Duration(seconds: 7);
+        final uri = Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
+        );
+        final req = await client.postUrl(uri);
+        req.headers.contentType = ContentType.json;
+        req.headers.set('x-goog-api-key', apiKey);
+        req.write(jsonEncode({
+          'contents': [
+            {
+              'parts': [
+                {'text': 'Reply with OK'}
+              ]
+            }
+          ],
+          'generationConfig': {'maxOutputTokens': 8},
+        }));
+        final resp = await req.close().timeout(const Duration(seconds: 8));
+        final bodyStr = await resp.transform(utf8.decoder).join();
+        if (resp.statusCode == 200) {
+          _rememberWorkingModel(apiKey, model);
+          return GeminiTestResult(
+            ok: true,
+            model: model,
+            message: 'Connected and ready.',
+          );
+        }
+        lastError = _extractErrorMessage(resp.statusCode, bodyStr);
+      } catch (e) {
+        lastError = 'Connection error: $e';
+      } finally {
+        client?.close(force: true);
+      }
+    }
     return GeminiTestResult(ok: false, message: lastError);
+  }
+
+  /// Generates a practical, detailed step-by-step action guide for a specific task
+  /// (what to do, recommended websites/apps, estimated cost/time, and key tips).
+  static Future<String> generateTaskGuide({
+    required String missionTitle,
+    required String missionGoal,
+    required String taskTitle,
+    required String taskDescription,
+    String? geminiApiKey,
+  }) async {
+    final fallback = _offlineTaskGuide(
+      missionTitle: missionTitle,
+      missionGoal: missionGoal,
+      taskTitle: taskTitle,
+      taskDescription: taskDescription,
+    );
+    final apiKey = (geminiApiKey ?? '').trim();
+    if (apiKey.isEmpty) return fallback;
+
+    final prompt = '''
+You are AgentX, a sharp, practical planning assistant.
+Give a concise, concrete, step-by-step execution guide for this task so the user immediately knows what to do, where to go, and what to expect.
+
+Mission: $missionTitle ($missionGoal)
+Task: $taskTitle
+Brief: $taskDescription
+
+Format strictly in plain clean text using these exact section headings (no markdown asterisks **, keep total under 160 words):
+WHAT TO DO
+1. ...
+2. ...
+3. ...
+
+WHERE TO GO / RESOURCES
+• List 2-3 specific real websites, apps, or platforms suited to this task (e.g., Google Flights, MakeMyTrip, IRCTC, Booking.com for travel; official docs/practice sites for exams/coding).
+
+TYPICAL COST & TIME
+• Give a realistic typical price range (if applicable, clearly marked as estimate — verify live prices before paying) and expected time required.
+
+QUICK TIP
+• One practical watch-out or shortcut.
+
+Do not mention any AI model or vendor name.
+''';
+
+    final candidates = _fastCandidates(apiKey);
+    for (final model in candidates) {
+      HttpClient? client;
+      try {
+        client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+        final uri = Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
+        );
+        final req = await client.postUrl(uri);
+        req.headers.contentType = ContentType.json;
+        req.headers.set('x-goog-api-key', apiKey);
+        req.write(jsonEncode({
+          'contents': [
+            {
+              'parts': [
+                {'text': prompt}
+              ]
+            }
+          ],
+          'generationConfig': {
+            'temperature': 0.35,
+            'maxOutputTokens': 320,
+          },
+        }));
+        final resp = await req.close().timeout(const Duration(seconds: 8));
+        if (resp.statusCode == 401 || resp.statusCode == 403) return fallback;
+        if (resp.statusCode != 200) continue;
+        final bodyStr = await resp.transform(utf8.decoder).join();
+        final decoded = jsonDecode(bodyStr) as Map<String, dynamic>;
+        final cands = decoded['candidates'] as List<dynamic>? ?? [];
+        if (cands.isEmpty) continue;
+        final parts = ((cands.first as Map)['content'] as Map?)?['parts']
+                as List<dynamic>? ??
+            [];
+        if (parts.isEmpty) continue;
+        final text = (parts.first as Map)['text']?.toString().trim() ?? '';
+        if (text.isNotEmpty) {
+          _rememberWorkingModel(apiKey, model);
+          return text;
+        }
+      } catch (_) {
+        // Fall through cleanly
+      } finally {
+        client?.close(force: true);
+      }
+    }
+    return fallback;
+  }
+
+  static String _offlineTaskGuide({
+    required String missionTitle,
+    required String missionGoal,
+    required String taskTitle,
+    required String taskDescription,
+  }) {
+    final text = '$missionTitle $missionGoal $taskTitle $taskDescription'.toLowerCase();
+
+    if (text.contains('flight') || text.contains('ticket') || text.contains('train') || text.contains('bus') || text.contains('travel')) {
+      return '''WHAT TO DO
+1. Compare morning vs. evening departure times and check baggage allowance.
+2. Check cancellation/refund rules before paying and verify names match government ID.
+3. Save the e-ticket PDF offline and block the departure buffer in your calendar.
+
+WHERE TO GO / RESOURCES
+• Flights: Google Flights, Skyscanner, MakeMyTrip, or Cleartrip
+• Trains / Buses: IRCTC, ConfirmTkt, or RedBus
+
+TYPICAL COST & TIME
+• 15–25 minutes to compare and book. Always verify live fares, taxes, and convenience fees on the booking page before checkout.
+
+QUICK TIP
+• Use incognito mode when comparing fares and book 2–4 weeks ahead for better prices.''';
+    }
+
+    if (text.contains('hotel') || text.contains('stay') || text.contains('resort') || text.contains('hostel') || text.contains('booking') || text.contains('trip') || text.contains('goa')) {
+      return '''WHAT TO DO
+1. Pick the neighborhood closest to the places you plan to visit most.
+2. Filter by recent guest reviews (4.0+), free cancellation, and verified check-in hours.
+3. Screenshot the hotel address, check-in timing, and contact number for offline access.
+
+WHERE TO GO / RESOURCES
+• Stays: Booking.com, MakeMyTrip, Agoda, or Airbnb
+• Maps & Reviews: Google Maps
+
+TYPICAL COST & TIME
+• 20–30 minutes to shortlist and reserve. Prices vary heavily by season and weekend — confirm total price including taxes before confirming.
+
+QUICK TIP
+• Call the property once after booking to confirm early check-in or airport transfer options.''';
+    }
+
+    if (text.contains('appointment') || text.contains('doctor') || text.contains('meeting') || text.contains('schedule') || text.contains('call')) {
+      return '''WHAT TO DO
+1. Confirm the exact date, time slot, and required documents or agenda items.
+2. Book the slot directly through the official portal or reception phone number.
+3. Tap the bell icon on this task to set a reminder 1–2 hours before the appointment.
+
+WHERE TO GO / RESOURCES
+• Calendar: Use "Add to calendar" in this task's three-dots menu
+• Location & Hours: Google Maps
+
+TYPICAL COST & TIME
+• 5–10 minutes to book and confirm. Save the booking ID or confirmation SMS.
+
+QUICK TIP
+• Prepare 2–3 key questions ahead of time so the session stays focused.''';
+    }
+
+    if (text.contains('exam') || text.contains('study') || text.contains('quiz') || text.contains('python') || text.contains('sql') || text.contains('dbms') || text.contains('code') || text.contains('revise')) {
+      return '''WHAT TO DO
+1. Review core concepts and formulas for 15 minutes before opening practice problems.
+2. Complete timed exercises without looking at notes, then list every mistake.
+3. Re-solve only the weak questions once more and mark this task done when confident.
+
+WHERE TO GO / RESOURCES
+• Docs & References: Official documentation, GeeksforGeeks, or W3Schools
+• Practice: LeetCode, HackerRank, or your course past-paper set
+
+TYPICAL COST & TIME
+• 45–60 minutes of focused, phone-away study using a free timer.
+
+QUICK TIP
+• Write a 5-line cheat sheet after each session — it cuts final revision time in half.''';
+    }
+
+    return '''WHAT TO DO
+1. Break "$taskTitle" into one small first step you can finish in 10 minutes.
+2. Complete the core action cleanly and double-check any key requirement from "$missionTitle".
+3. Capture the result (receipt, notes, or link) and tick this task off when verified.
+
+WHERE TO GO / RESOURCES
+• Use Google Search or Google Maps if you need live locations, timings, or websites
+• Tap "Add to calendar" or the bell icon to lock in a focus slot
+
+TYPICAL COST & TIME
+• Expect 20–45 minutes depending on scope. If this involves purchases, verify live pricing on the official site first.
+
+QUICK TIP
+• Add a quick reminder from the bell icon so this step stays on your radar.''';
   }
 
   /// Answers user questions about AgentX features cleanly using the configured
@@ -375,18 +626,14 @@ Only reference real features that exist in AgentX:
   * Three-dots menu also has Open details, Set reminder (due time + tailored professional notifications that auto-cancel on completion/delete), and Add to calendar.
   * Report section exports a styled A4 PDF report.
 - Activity tab: Productivity Insights card (completion rate, peak window, strongest task type, coaching tip fed into future plans) plus filterable activity log.
-- Settings tab: Dark / Light toggle (strictly two options), Backup & Restore (Save Backup to Downloads/AgentX/agentx_backup.json, Save to Google Drive export, Restore file picker, Daily auto-backup toggle, and Android Auto Backup), Your Name editor, Reset Demo warning dialog, and AI Key setup (with a "Get your Gemini API key" link right below Test Connection).
+- Settings tab: Dark / Light toggle (strictly two options), Backup & Restore (Save Backup to Downloads/AgentX/agentx_backup.json, Save to Google Drive export, Restore file picker, Daily auto-backup toggle, and Android Auto Backup), Notifications (Allow Alerts and Allow Exact-Time Alarms — no Test Alert button), Your Name editor, Help Assistant, Clear All Missions warning dialog, and AI Key setup (with a "Get your Gemini API key" link right below Test Connection).
 - Horizontal swiping switches smoothly between Missions, Execute, Activity, and Settings tabs.
 - Do not mention underlying vendor/model names unless answering specifically where to obtain an API key (Settings -> Add AI Key -> Get your Gemini API key).
 
 Question: "$q"
 ''';
 
-    final discovered = await _discoverModels(apiKey);
-    final candidates = <String>[
-      ..._preferredModels,
-      ...discovered.where((m) => !_preferredModels.contains(m)).take(2),
-    ];
+    final candidates = _fastCandidates(apiKey);
 
     for (final model in candidates) {
       HttpClient? client;
@@ -423,7 +670,10 @@ Question: "$q"
             [];
         if (parts.isEmpty) continue;
         final text = (parts.first as Map)['text']?.toString().trim() ?? '';
-        if (text.isNotEmpty) return text;
+        if (text.isNotEmpty) {
+          _rememberWorkingModel(apiKey, model);
+          return text;
+        }
       } catch (_) {
         // Fall back smoothly to offline help
       } finally {
@@ -500,11 +750,7 @@ Return ONLY strict JSON with two keys:
 Never mention any AI model or vendor name.
 ''';
 
-    final discovered = await _discoverModels(apiKey);
-    final candidates = <String>[
-      ..._preferredModels,
-      ...discovered.where((m) => !_preferredModels.contains(m)).take(2),
-    ];
+    final candidates = _fastCandidates(apiKey);
 
     for (final model in candidates) {
       HttpClient? client;
@@ -553,6 +799,7 @@ Never mention any AI model or vendor name.
         final safe = !t.toLowerCase().contains('gemini') &&
             !b.toLowerCase().contains('gemini');
         if (t.isNotEmpty && b.isNotEmpty && safe) {
+          _rememberWorkingModel(apiKey, model);
           return (
             title: t.length > 52 ? t.substring(0, 52) : t,
             body: b.length > 140 ? b.substring(0, 140) : b,
@@ -710,11 +957,7 @@ Return ONLY strict JSON:
 {"action":"...","query":"<task title, goal text, or empty>","target":"<dark|light|missions|execute|activity|settings or empty>","offsetMinutes":60}
 ''';
 
-    final discovered = await _discoverModels(apiKey);
-    final candidates = <String>[
-      ..._preferredModels,
-      ...discovered.where((m) => !_preferredModels.contains(m)).take(2),
-    ];
+    final candidates = _fastCandidates(apiKey);
 
     for (final model in candidates) {
       HttpClient? client;
@@ -785,6 +1028,7 @@ Return ONLY strict JSON:
             focusStyle: goalSpec.focusStyle,
           );
         }
+        _rememberWorkingModel(apiKey, model);
         return VoiceCommand(
           action: action,
           query: query,
@@ -1307,11 +1551,7 @@ Exact toolParams schema for each toolName:
 Make every step genuinely useful, realistic for $dailyMinutes minutes/day, and tailored to a $skillLevel learner focused on $focusStyle. Avoid generic filler.
 ''';
 
-    final discovered = await _discoverModels(apiKey);
-    final candidates = <String>[
-      ..._preferredModels,
-      ...discovered.where((m) => !_preferredModels.contains(m)).take(4),
-    ];
+    final candidates = _fastCandidates(apiKey);
 
     String lastError = 'Could not connect to AI planner.';
     for (final model in candidates) {
@@ -1370,6 +1610,7 @@ Make every step genuinely useful, realistic for $dailyMinutes minutes/day, and t
             raw['toolName'] = 'create_task_checklist';
           }
         }
+        _rememberWorkingModel(apiKey, model);
         return _GeminiCallResult(plan: parsed, modelUsed: model);
       } on SocketException {
         return const _GeminiCallResult(error: 'No internet connection');

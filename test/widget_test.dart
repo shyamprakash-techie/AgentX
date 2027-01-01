@@ -26,7 +26,7 @@ void main() {
       if (call.method == 'saveBackup') return 'Downloads/AgentX/agentx_backup.json';
       if (call.method == 'shareBackupToDrive') return 'drive';
       if (call.method == 'sharePdfReport') return 'AgentX_Report.pdf';
-      if (call.method == 'scheduleTaskNotification') return true;
+      if (call.method == 'scheduleTaskNotification') return 'exact';
       if (call.method == 'cancelTaskNotification') return true;
       if (call.method == 'requestNotificationPermission') {
         permRequested = true;
@@ -87,13 +87,31 @@ void main() {
     // Visible bell icon button on task row opens reminder sheet
     expect(find.byTooltip('Set reminder').first, findsOneWidget);
 
+    // Tapping a task opens detailed Action Guide & Resources card
+    await tester.tap(find.byType(Dismissible).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Action Guide & Resources'), findsOneWidget);
+    expect(find.textContaining('WHAT TO DO'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
     // Swipe right on first task marks it completed
     await tester.drag(find.byType(Dismissible).first, const Offset(420, 0));
     await tester.pumpAndSettle();
     expect(find.text('PENDING (4)'), findsOneWidget);
 
-    // Swipe left on first pending task opens delete confirmation dialog
+    // Swipe left deletes IMMEDIATELY with NO confirmation dialog + Undo snackbar
     await tester.drag(find.byType(Dismissible).first, const Offset(-420, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete task?'), findsNothing);
+    expect(find.text('PENDING (3)'), findsOneWidget);
+    expect(find.text('Undo'), findsOneWidget);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(find.text('PENDING (4)'), findsOneWidget);
+
+    // Long press STILL opens confirmation dialog
+    await tester.longPress(find.byType(Dismissible).first);
     await tester.pumpAndSettle();
     expect(find.text('Delete task?'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
@@ -134,14 +152,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(agentXDarkMode.value, isTrue);
 
-    // Notifications card with Test Alert
+    // Notifications card (Test Alert removed cleanly)
     await tester.scrollUntilVisible(
       find.text('Notifications'),
       250,
       scrollable: find.byType(Scrollable).last,
     );
     expect(find.text('Allow Alerts'), findsOneWidget);
-    expect(find.text('Test Alert'), findsOneWidget);
+    expect(find.text('Test Alert'), findsNothing);
+    expect(find.text('Allow Exact-Time Alarms'), findsOneWidget);
 
     // Scroll Settings so Add AI Key is centered in viewport, then open AI Key dialog
     await tester.scrollUntilVisible(

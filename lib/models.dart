@@ -94,6 +94,7 @@ class AgentTask {
   String? dueAtIso;
   String? reminderTitle;
   String? reminderBody;
+  String? detailGuide;
   TaskArtifact? artifact;
   VerificationResult? verification;
 
@@ -112,6 +113,7 @@ class AgentTask {
     this.dueAtIso,
     this.reminderTitle,
     this.reminderBody,
+    this.detailGuide,
     this.artifact,
     this.verification,
   });
@@ -140,6 +142,7 @@ class AgentTask {
         'dueAtIso': dueAtIso,
         'reminderTitle': reminderTitle,
         'reminderBody': reminderBody,
+        'detailGuide': detailGuide,
         'artifact': artifact?.toJson(),
         'verification': verification?.toJson(),
       };
@@ -160,6 +163,7 @@ class AgentTask {
         dueAtIso: json['dueAtIso'] as String?,
         reminderTitle: json['reminderTitle'] as String?,
         reminderBody: json['reminderBody'] as String?,
+        detailGuide: json['detailGuide'] as String?,
         artifact: json['artifact'] != null
             ? TaskArtifact.fromJson(json['artifact'] as Map<String, dynamic>)
             : null,

@@ -19,9 +19,11 @@ import android.os.Build
 import android.os.Environment
 import android.provider.CalendarContract
 import android.provider.MediaStore
+import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.text.TextPaint
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
@@ -44,6 +46,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        ReminderReceiver.ensureChannel(this)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
@@ -214,8 +217,63 @@ class MainActivity : FlutterActivity() {
                         }
                     }
 
+                    "getNotificationStatus" -> {
+                        try {
+                            val enabled = NotificationManagerCompat.from(this).areNotificationsEnabled()
+                            val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                            val exactAllowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                alarmManager.canScheduleExactAlarms()
+                            } else {
+                                true
+                            }
+                            result.success(
+                                mapOf(
+                                    "enabled" to enabled,
+                                    "exactAllowed" to exactAllowed
+                                )
+                            )
+                        } catch (e: Exception) {
+                            result.error("STATUS_ERROR", e.message, null)
+                        }
+                    }
+
+                    "openNotificationSettings" -> {
+                        try {
+                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                }
+                            } else {
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.fromParts("package", packageName, null)
+                                }
+                            }
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("SETTINGS_ERROR", e.message, null)
+                        }
+                    }
+
+                    "openExactAlarmSettings" -> {
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                    data = Uri.fromParts("package", packageName, null)
+                                }
+                                startActivity(intent)
+                                result.success(true)
+                            } else {
+                                result.success(false)
+                            }
+                        } catch (e: Exception) {
+                            result.error("EXACT_ALARM_SETTINGS_ERROR", e.message, null)
+                        }
+                    }
+
                     "scheduleTaskNotification" -> {
                         try {
+                            val enabled = NotificationManagerCompat.from(this).areNotificationsEnabled()
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 val granted = ContextCompat.checkSelfPermission(
                                     this,
@@ -236,50 +294,23 @@ class MainActivity : FlutterActivity() {
                             val notifBody = call.argument<String>("notifBody")
                             val triggerAtMs = call.argument<Long>("triggerAtMs") ?: 0L
 
-                            if (taskId.isNotEmpty() && triggerAtMs > System.currentTimeMillis()) {
-                                val alarmIntent = Intent(this, ReminderReceiver::class.java).apply {
-                                    putExtra("taskId", taskId)
-                                    putExtra("taskTitle", taskTitle)
-                                    putExtra("missionTitle", missionTitle)
-                                    if (!notifTitle.isNullOrBlank()) {
-                                        putExtra("notifTitle", notifTitle)
-                                    }
-                                    if (!notifBody.isNullOrBlank()) {
-                                        putExtra("notifBody", notifBody)
-                                    }
+                            val mode = ReminderReceiver.scheduleAlarm(
+                                context = this,
+                                taskId = taskId,
+                                taskTitle = taskTitle,
+                                missionTitle = missionTitle,
+                                triggerAtMs = triggerAtMs,
+                                notifTitle = notifTitle,
+                                notifBody = notifBody
+                            )
+                            result.success(
+                                when {
+                                    !enabled -> "disabled"
+                                    mode == "past" -> "past"
+                                    mode == "inexact" -> "inexact"
+                                    else -> "exact"
                                 }
-                                val pending = PendingIntent.getBroadcast(
-                                    this,
-                                    taskId.hashCode(),
-                                    alarmIntent,
-                                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                                )
-                                val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-                                try {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
-                                        alarmManager.setAndAllowWhileIdle(
-                                            AlarmManager.RTC_WAKEUP,
-                                            triggerAtMs,
-                                            pending
-                                        )
-                                    } else {
-                                        alarmManager.setExactAndAllowWhileIdle(
-                                            AlarmManager.RTC_WAKEUP,
-                                            triggerAtMs,
-                                            pending
-                                        )
-                                    }
-                                } catch (_: SecurityException) {
-                                    alarmManager.setAndAllowWhileIdle(
-                                        AlarmManager.RTC_WAKEUP,
-                                        triggerAtMs,
-                                        pending
-                                    )
-                                }
-                                result.success(true)
-                            } else {
-                                result.success(false)
-                            }
+                            )
                         } catch (e: Exception) {
                             result.error("ALARM_ERROR", e.message, null)
                         }
@@ -287,23 +318,26 @@ class MainActivity : FlutterActivity() {
 
                     "requestNotificationPermission" -> {
                         try {
+                            val enabled = NotificationManagerCompat.from(this).areNotificationsEnabled()
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 val granted = ContextCompat.checkSelfPermission(
                                     this,
                                     Manifest.permission.POST_NOTIFICATIONS
                                 ) == PackageManager.PERMISSION_GRANTED
-                                if (granted) {
+                                if (granted && enabled) {
                                     result.success("granted")
-                                } else {
+                                } else if (!granted) {
                                     ActivityCompat.requestPermissions(
                                         this,
                                         arrayOf(Manifest.permission.POST_NOTIFICATIONS),
                                         4402
                                     )
                                     result.success("requested")
+                                } else {
+                                    result.success("disabled")
                                 }
                             } else {
-                                result.success("granted")
+                                result.success(if (enabled) "granted" else "disabled")
                             }
                         } catch (e: Exception) {
                             result.error("PERM_ERROR", e.message, null)
@@ -327,19 +361,20 @@ class MainActivity : FlutterActivity() {
                                     return@setMethodCallHandler
                                 }
                             }
+                            if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+                                result.success("disabled")
+                                return@setMethodCallHandler
+                            }
                             val title = call.argument<String>("notifTitle") ?: "Scheduled Focus · AgentX"
                             val body = call.argument<String>("notifBody")
-                                ?: "Notifications are active. Overdue task reminders will arrive here on time."
-                            val testIntent = Intent(this, ReminderReceiver::class.java).apply {
-                                putExtra("taskId", "agentx_test_notification")
-                                putExtra("taskTitle", "Test Reminder")
-                                putExtra("missionTitle", "AgentX")
-                                putExtra("notifTitle", title)
-                                putExtra("notifBody", body)
-                                putExtra("isTest", true)
-                            }
-                            sendBroadcast(testIntent)
-                            result.success("sent")
+                                ?: "Notifications are active. Scheduled task reminders will arrive here on time."
+                            val posted = ReminderReceiver.postNotification(
+                                context = this,
+                                taskId = "agentx_test_${System.currentTimeMillis()}",
+                                title = title,
+                                body = body
+                            )
+                            result.success(if (posted) "sent" else "failed")
                         } catch (e: Exception) {
                             result.error("TEST_NOTIF_ERROR", e.message, null)
                         }

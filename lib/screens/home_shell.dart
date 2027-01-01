@@ -119,6 +119,11 @@ class _HomeShellState extends State<HomeShell> {
 
     if (mounted) {
       setState(() => _loading = false);
+      if (_userName.isNotEmpty && !_askedNotifPermission) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _maybePromptNotificationPermission();
+        });
+      }
       if (_autoDailyBackup && _lastBackupDate != _todayKey()) {
         await _saveBackupFile(silent: true);
       }
@@ -542,27 +547,6 @@ class _HomeShellState extends State<HomeShell> {
               : 'Confirm the system prompt to enable notifications.',
         );
       }
-    }
-  }
-
-  Future<void> _sendTestNotification() async {
-    final copy = await AgentXEngine.generateCustomReminderCopy(
-      userName: _userName,
-      missionTitle: _activeMission?.title ?? 'AgentX',
-      taskTitle: 'Reminder check',
-      geminiApiKey: _geminiKey,
-    );
-    final res = await PlatformBridge.sendTestNotification(
-      notifTitle: copy.title,
-      notifBody: copy.body,
-    );
-    if (!mounted) return;
-    if (res == 'permission_requested') {
-      _toast('Allow the notification permission prompt, then tap Test Alert again.');
-    } else if (res == 'sent') {
-      _toast('Test notification sent to your phone.');
-    } else {
-      _toast('Could not send test notification.');
     }
   }
 
@@ -1558,17 +1542,50 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _openStepDetailSheet(Mission mission, AgentTask task) async {
+    bool loadingGuide = false;
+    bool autoRequested = false;
+
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
+          Future<void> loadGuide({bool force = false}) async {
+            if (loadingGuide) return;
+            if (!force &&
+                task.detailGuide != null &&
+                task.detailGuide!.trim().isNotEmpty) {
+              return;
+            }
+            setSheetState(() => loadingGuide = true);
+            final guide = await AgentXEngine.generateTaskGuide(
+              missionTitle: mission.title,
+              missionGoal: mission.goal,
+              taskTitle: task.title,
+              taskDescription: task.description,
+              geminiApiKey: _geminiKey,
+            );
+            task.detailGuide = guide;
+            await _persist(skipAutoBackup: true);
+            if (!ctx.mounted) return;
+            setSheetState(() => loadingGuide = false);
+          }
+
+          if (!autoRequested) {
+            autoRequested = true;
+            if (task.detailGuide == null || task.detailGuide!.trim().isEmpty) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (ctx.mounted) loadGuide();
+              });
+            }
+          }
+
           final isOk = task.verification?.verified == true;
           return DraggableScrollableSheet(
             expand: false,
-            initialChildSize: 0.72,
-            minChildSize: 0.45,
-            maxChildSize: 0.94,
+            initialChildSize: 0.78,
+            minChildSize: 0.48,
+            maxChildSize: 0.95,
             builder: (ctx, scrollCtrl) => ListView(
               controller: scrollCtrl,
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
@@ -1615,6 +1632,90 @@ class _HomeShellState extends State<HomeShell> {
                     fontSize: 13.5,
                     color: AgentXColors.textSecondary,
                     height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AgentXColors.card,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: AgentXColors.cyan.withValues(alpha: 0.3),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.menu_book_rounded,
+                            size: 16,
+                            color: AgentXColors.cyan,
+                          ),
+                          const SizedBox(width: 7),
+                          Text(
+                            'Action Guide & Resources',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              color: AgentXColors.textPrimary,
+                            ),
+                          ),
+                          const Spacer(),
+                          IconButton(
+                            tooltip: 'Refresh guide',
+                            visualDensity: VisualDensity.compact,
+                            constraints: const BoxConstraints(
+                              minWidth: 30,
+                              minHeight: 30,
+                            ),
+                            padding: EdgeInsets.zero,
+                            icon: Icon(
+                              Icons.refresh_rounded,
+                              size: 17,
+                              color: AgentXColors.textMuted,
+                            ),
+                            onPressed: loadingGuide
+                                ? null
+                                : () => loadGuide(force: true),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      if (loadingGuide)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Row(
+                            children: [
+                              AgentXPulseDots(
+                                size: 4.5,
+                                color: AgentXColors.cyan,
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                'Preparing detailed guide...',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: AgentXColors.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        Text(
+                          (task.detailGuide ?? '').trim().isNotEmpty
+                              ? task.detailGuide!
+                              : 'Tap refresh to load detailed steps, resources, and tips for this task.',
+                          style: TextStyle(
+                            fontSize: 12.8,
+                            color: AgentXColors.textPrimary,
+                            height: 1.48,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -1813,34 +1914,75 @@ class _HomeShellState extends State<HomeShell> {
       return;
     }
 
-    if (_geminiKey.isNotEmpty) {
-      _toast('Crafting your reminder notification...');
-    }
-
-    final copy = await AgentXEngine.generateCustomReminderCopy(
+    final initialCopy = await AgentXEngine.generateCustomReminderCopy(
       userName: _userName,
       missionTitle: mission.title,
       taskTitle: task.title,
       taskDescription: task.description,
       dueAt: dueAt,
-      geminiApiKey: _geminiKey,
+      geminiApiKey: '',
     );
 
     setState(() {
-      task.reminderTitle = copy.title;
-      task.reminderBody = copy.body;
+      task.reminderTitle = initialCopy.title;
+      task.reminderBody = initialCopy.body;
     });
     await _persist();
 
-    await PlatformBridge.scheduleTaskNotification(
+    final result = await PlatformBridge.scheduleTaskNotification(
       taskId: task.id,
       taskTitle: task.title,
       missionTitle: mission.title,
       dueAt: dueAt,
-      notifTitle: copy.title,
-      notifBody: copy.body,
+      notifTitle: initialCopy.title,
+      notifBody: initialCopy.body,
     );
-    _toast('Reminder set for ${_formatDueLabel(dueAt.toIso8601String())}.');
+    if (!mounted) return;
+    if (result == 'disabled') {
+      _toast('Notifications are off — enable them in Settings → Notifications.');
+      await PlatformBridge.openNotificationSettings();
+    } else if (result == 'inexact') {
+      _toast(
+        'Reminder set (${_formatDueLabel(dueAt.toIso8601String())}). Allow Exact Alarms in Settings for exact timing.',
+      );
+    } else if (result == 'past') {
+      _toast('Pick a time slightly further in the future.');
+    } else if (result == 'failed') {
+      _toast('Could not schedule alarm on this device.');
+    } else {
+      _toast('Exact reminder set for ${_formatDueLabel(dueAt.toIso8601String())}.');
+    }
+
+    // Refine the scheduled notification text asynchronously with the API key
+    if (_geminiKey.isNotEmpty && (result == 'exact' || result == 'inexact')) {
+      final scheduledIso = dueAt.toIso8601String();
+      AgentXEngine.generateCustomReminderCopy(
+        userName: _userName,
+        missionTitle: mission.title,
+        taskTitle: task.title,
+        taskDescription: task.description,
+        dueAt: dueAt,
+        geminiApiKey: _geminiKey,
+      ).then((aiCopy) async {
+        if (task.status == 'verified' || task.dueAtIso != scheduledIso) return;
+        if (aiCopy.title == initialCopy.title && aiCopy.body == initialCopy.body) {
+          return;
+        }
+        task.reminderTitle = aiCopy.title;
+        task.reminderBody = aiCopy.body;
+        await _persist(skipAutoBackup: true);
+        if (dueAt.isAfter(DateTime.now().add(const Duration(seconds: 2)))) {
+          await PlatformBridge.scheduleTaskNotification(
+            taskId: task.id,
+            taskTitle: task.title,
+            missionTitle: mission.title,
+            dueAt: dueAt,
+            notifTitle: aiCopy.title,
+            notifBody: aiCopy.body,
+          );
+        }
+      });
+    }
   }
 
   Future<void> _openSetReminderSheet(Mission mission, AgentTask task) async {
@@ -1883,6 +2025,8 @@ class _HomeShellState extends State<HomeShell> {
               spacing: 8,
               runSpacing: 8,
               children: [
+                ('In 1 min', now.add(const Duration(minutes: 1))),
+                ('In 5 min', now.add(const Duration(minutes: 5))),
                 ('In 30 min', now.add(const Duration(minutes: 30))),
                 ('In 1 hr', now.add(const Duration(hours: 1))),
                 ('In 3 hrs', now.add(const Duration(hours: 3))),
@@ -2109,7 +2253,10 @@ class _HomeShellState extends State<HomeShell> {
       ),
     );
     if (confirmed != true) return;
+    await _deleteTaskImmediately(mission, task);
+  }
 
+  Future<void> _deleteTaskImmediately(Mission mission, AgentTask task) async {
     final removedIdx = AgentXEngine.deleteTask(mission, task);
     if (removedIdx == -1) return;
     await PlatformBridge.cancelTaskNotification(task.id);
@@ -2322,24 +2469,27 @@ class _HomeShellState extends State<HomeShell> {
           ],
         ),
       ),
+      floatingActionButtonLocation: _tab == 0
+          ? FloatingActionButtonLocation.centerFloat
+          : FloatingActionButtonLocation.endFloat,
       floatingActionButton: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          FloatingActionButton.small(
+          FloatingActionButton(
             heroTag: 'voice_goal_fab',
+            mini: false,
             backgroundColor: AgentXColors.elevated,
             foregroundColor: AgentXColors.cyan,
             elevation: 0,
             tooltip: 'Voice command',
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: BorderSide(color: AgentXColors.border),
+            shape: CircleBorder(
+              side: BorderSide(color: AgentXColors.cyan.withValues(alpha: 0.6), width: 1.4),
             ),
             onPressed: _busy ? null : _runVoiceAutomation,
-            child: const Icon(Icons.mic_rounded),
+            child: const Icon(Icons.mic_rounded, size: 24),
           ),
           if (_tab == 0) ...[
-            const SizedBox(width: 10),
+            const SizedBox(width: 12),
             FloatingActionButton.extended(
               heroTag: 'new_goal_fab',
               backgroundColor: AgentXColors.cyan,
@@ -3035,7 +3185,7 @@ class _HomeShellState extends State<HomeShell> {
         if (dir == DismissDirection.startToEnd) {
           await _toggleCheckbox(mission, task, !isDone);
         } else if (dir == DismissDirection.endToStart) {
-          await _confirmDeleteTask(mission, task);
+          await _deleteTaskImmediately(mission, task);
         }
         return false;
       },
@@ -4336,57 +4486,57 @@ class _HomeShellState extends State<HomeShell> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AgentXColors.textPrimary,
-                          side: BorderSide(color: AgentXColors.border),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        onPressed: () async {
-                          final res =
-                              await PlatformBridge.requestNotificationPermission();
-                          _askedNotifPermission = true;
-                          await _persist(skipAutoBackup: true);
-                          if (res == 'granted') {
-                            _toast('Notifications are enabled.');
-                          } else {
-                            _toast('Follow the system prompt to allow notifications.');
-                          }
-                        },
-                        icon: const Icon(Icons.security_rounded, size: 17),
-                        label: const Text(
-                          'Allow Alerts',
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AgentXColors.cyan,
+                      foregroundColor: AgentXColors.onAccent,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AgentXColors.cyan,
-                          foregroundColor: AgentXColors.onAccent,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        onPressed: _sendTestNotification,
-                        icon: const Icon(
-                          Icons.notifications_rounded,
-                          size: 17,
-                        ),
-                        label: const Text(
-                          'Test Alert',
-                          style: TextStyle(fontWeight: FontWeight.w800),
-                        ),
+                    onPressed: () async {
+                      final res =
+                          await PlatformBridge.requestNotificationPermission();
+                      _askedNotifPermission = true;
+                      await _persist(skipAutoBackup: true);
+                      if (res == 'granted') {
+                        _toast('Notifications are enabled.');
+                      } else if (res == 'disabled') {
+                        _toast('Opening Notification Settings...');
+                        await PlatformBridge.openNotificationSettings();
+                      } else {
+                        _toast('Tap Allow on the system prompt to enable alerts.');
+                      }
+                    },
+                    icon: const Icon(Icons.notifications_active_rounded, size: 17),
+                    label: const Text(
+                      'Allow Alerts',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SizedBox(
+                  width: double.infinity,
+                  child: TextButton.icon(
+                    style: TextButton.styleFrom(
+                      foregroundColor: AgentXColors.cyan,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () async {
+                      await PlatformBridge.openExactAlarmSettings();
+                    },
+                    icon: const Icon(Icons.alarm_on_rounded, size: 16),
+                    label: const Text(
+                      'Allow Exact-Time Alarms',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                  ],
+                  ),
                 ),
               ],
             ),

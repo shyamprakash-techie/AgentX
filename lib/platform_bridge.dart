@@ -142,7 +142,7 @@ class PlatformBridge {
     }
   }
 
-  static Future<bool> scheduleTaskNotification({
+  static Future<String> scheduleTaskNotification({
     required String taskId,
     required String taskTitle,
     required String missionTitle,
@@ -151,7 +151,7 @@ class PlatformBridge {
     String? notifBody,
   }) async {
     try {
-      final res = await _channel.invokeMethod<bool>(
+      final res = await _channel.invokeMethod<dynamic>(
         'scheduleTaskNotification',
         {
           'taskId': taskId,
@@ -164,10 +164,39 @@ class PlatformBridge {
             'notifBody': notifBody.trim(),
         },
       );
-      return res == true;
+      if (res is String) return res;
+      if (res == true) return 'exact';
+      return 'failed';
     } catch (_) {
-      return false;
+      return 'failed';
     }
+  }
+
+  static Future<({bool enabled, bool exactAllowed})> getNotificationStatus() async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'getNotificationStatus',
+      );
+      if (res == null) return (enabled: true, exactAllowed: true);
+      return (
+        enabled: res['enabled'] == true,
+        exactAllowed: res['exactAllowed'] != false,
+      );
+    } catch (_) {
+      return (enabled: true, exactAllowed: true);
+    }
+  }
+
+  static Future<void> openNotificationSettings() async {
+    try {
+      await _channel.invokeMethod('openNotificationSettings');
+    } catch (_) {}
+  }
+
+  static Future<void> openExactAlarmSettings() async {
+    try {
+      await _channel.invokeMethod('openExactAlarmSettings');
+    } catch (_) {}
   }
 
   static Future<void> cancelTaskNotification(String taskId) async {
