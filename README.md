@@ -3,12 +3,12 @@
 > **PLAN. EXECUTE. VERIFY. ADAPT.**
 > From AI-generated plans to verified task execution — right on your Android phone.
 
-## Download APK
+## Download APK (v1.1.0)
 
-Tap here to download **`AgentX.apk`** directly to your Android phone (Android 7.0+ / API 24–36, ~48 MB):
+Tap here to download **`AgentX.apk`** (`v1.1.0`, ~50.5 MB, Android 7.0+ / API 24–36) directly to your Android phone:
 
-- **[Download AgentX.apk](https://github.com/shyamprakash-techie/AgentX/raw/refs/heads/download/AgentX.apk)**
-- Release page: [AgentX v1.0.0](https://github.com/shyamprakash-techie/AgentX/releases/tag/v1.0.0)
+- **[Download AgentX.apk (v1.1.0)](https://github.com/shyamprakash-techie/AgentX/raw/refs/heads/download/AgentX.apk)**
+- Release page: [AgentX v1.1.0](https://github.com/shyamprakash-techie/AgentX/releases/tag/v1.1.0)
 
 > Tip: When installing a sideloaded college project build, allow *"Install unknown apps"* for your browser/Files app if prompted, and tap **Install anyway** if Google Play Protect asks.
 

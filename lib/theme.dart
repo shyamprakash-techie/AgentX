@@ -1,37 +1,37 @@
 import 'package:flutter/material.dart';
 
-/// AgentX Design System — matched directly to AgentX_Hackathon_Presentation.pptx
+/// AgentX Pure Black AMOLED Theme
 class AgentXColors {
   AgentXColors._();
 
-  static const Color canvas = Color(0xFF0A1224);
-  static const Color navBar = Color(0xFF0D172C);
-  static const Color card = Color(0xFF132039);
-  static const Color elevated = Color(0xFF182B48);
-  static const Color border = Color(0xFF253B5F);
-  static const Color borderSoft = Color(0x26AEBED6);
+  static const Color canvas = Color(0xFF000000);
+  static const Color navBar = Color(0xFF050507);
+  static const Color card = Color(0xFF0E0E11);
+  static const Color elevated = Color(0xFF17171C);
+  static const Color border = Color(0xFF27272F);
+  static const Color borderSoft = Color(0xFF1F1F26);
 
-  static const Color textPrimary = Color(0xFFF1F6FF);
-  static const Color textSecondary = Color(0xFFAEBED6);
-  static const Color textMuted = Color(0xFF7D93B5);
+  static const Color textPrimary = Color(0xFFFFFFFF);
+  static const Color textSecondary = Color(0xFFA1A1AA);
+  static const Color textMuted = Color(0xFF6E6E77);
 
   static const Color cyan = Color(0xFF2BD2DC);
   static const Color blue = Color(0xFF4189FF);
-  static const Color verified = Color(0xFF5DDCA7);
-  static const Color warn = Color(0xFFFFB75B);
-  static const Color error = Color(0xFFFF6B7A);
+  static const Color verified = Color(0xFF34D399);
+  static const Color warn = Color(0xFFFBBF24);
+  static const Color error = Color(0xFFF87171);
 }
 
 ThemeData buildAgentXTheme() {
   const scheme = ColorScheme.dark(
     primary: AgentXColors.cyan,
-    onPrimary: Color(0xFF06101F),
+    onPrimary: Color(0xFF000000),
     secondary: AgentXColors.blue,
     onSecondary: AgentXColors.textPrimary,
     surface: AgentXColors.card,
     onSurface: AgentXColors.textPrimary,
     error: AgentXColors.error,
-    onError: Color(0xFF1C0508),
+    onError: Color(0xFF000000),
   );
 
   return ThemeData(
@@ -40,6 +40,20 @@ ThemeData buildAgentXTheme() {
     colorScheme: scheme,
     scaffoldBackgroundColor: AgentXColors.canvas,
     canvasColor: AgentXColors.canvas,
+    dialogTheme: DialogThemeData(
+      backgroundColor: AgentXColors.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: AgentXColors.border),
+      ),
+    ),
+    bottomSheetTheme: const BottomSheetThemeData(
+      backgroundColor: AgentXColors.card,
+      modalBackgroundColor: AgentXColors.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+    ),
     appBarTheme: const AppBarTheme(
       backgroundColor: AgentXColors.canvas,
       foregroundColor: AgentXColors.textPrimary,
@@ -64,15 +78,15 @@ ThemeData buildAgentXTheme() {
     ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: AgentXColors.navBar,
-      indicatorColor: AgentXColors.cyan.withValues(alpha: 0.16),
+      indicatorColor: AgentXColors.elevated,
       surfaceTintColor: Colors.transparent,
-      height: 70,
+      height: 68,
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
         return TextStyle(
           fontSize: 12,
           fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-          color: selected ? AgentXColors.cyan : AgentXColors.textMuted,
+          color: selected ? AgentXColors.textPrimary : AgentXColors.textMuted,
         );
       }),
       iconTheme: WidgetStateProperty.resolveWith((states) {
@@ -87,25 +101,31 @@ ThemeData buildAgentXTheme() {
       filled: true,
       fillColor: AgentXColors.canvas,
       hintStyle: const TextStyle(color: AgentXColors.textMuted),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      labelStyle: const TextStyle(color: AgentXColors.textSecondary),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
         borderSide: const BorderSide(color: AgentXColors.border),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AgentXColors.borderSoft),
+        borderSide: const BorderSide(color: AgentXColors.border),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
         borderSide: const BorderSide(color: AgentXColors.cyan, width: 1.5),
       ),
     ),
+    dividerTheme: const DividerThemeData(
+      color: AgentXColors.borderSoft,
+      thickness: 1,
+    ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: AgentXColors.elevated,
       contentTextStyle: const TextStyle(
         color: AgentXColors.textPrimary,
         fontWeight: FontWeight.w500,
+        fontSize: 13,
       ),
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(

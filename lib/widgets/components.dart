@@ -15,19 +15,16 @@ class AgentXLogo extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
+        color: AgentXColors.card,
         borderRadius: BorderRadius.circular(size * 0.28),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [AgentXColors.cyan, AgentXColors.blue],
-        ),
+        border: Border.all(color: AgentXColors.cyan.withValues(alpha: 0.55), width: 1.4),
       ),
       alignment: Alignment.center,
       child: Text(
         'AX',
         style: TextStyle(
-          color: const Color(0xFF06101F),
-          fontSize: size * 0.42,
+          color: AgentXColors.cyan,
+          fontSize: size * 0.4,
           fontWeight: FontWeight.w900,
           letterSpacing: -0.8,
         ),
@@ -43,38 +40,51 @@ class StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Color fg;
+    String label;
     switch (status) {
       case 'verified':
+        fg = AgentXColors.verified;
+        label = 'Done';
+        break;
       case 'completed':
         fg = AgentXColors.verified;
+        label = 'Completed';
         break;
       case 'failed':
       case 'attention':
         fg = AgentXColors.error;
+        label = 'Needs Retry';
         break;
       case 'adapted':
         fg = AgentXColors.warn;
+        label = 'Updated';
         break;
       case 'in_progress':
         fg = AgentXColors.cyan;
+        label = 'In Progress';
+        break;
+      case 'next':
+        fg = AgentXColors.cyan;
+        label = 'Next';
         break;
       default:
         fg = AgentXColors.textSecondary;
+        label = 'Ready';
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
       decoration: BoxDecoration(
         color: fg.withValues(alpha: 0.14),
         borderRadius: BorderRadius.circular(99),
       ),
       child: Text(
-        status.replaceAll('_', ' ').toUpperCase(),
+        label,
         style: TextStyle(
           color: fg,
-          fontSize: 10.5,
+          fontSize: 11,
           fontWeight: FontWeight.w700,
-          letterSpacing: 0.5,
+          letterSpacing: 0.2,
         ),
       ),
     );
@@ -95,7 +105,8 @@ class ProgressRing extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final activeColor = color ?? (percent == 100 ? AgentXColors.verified : AgentXColors.cyan);
+    final activeColor =
+        color ?? (percent == 100 ? AgentXColors.verified : AgentXColors.cyan);
     return SizedBox(
       width: size,
       height: size,
@@ -123,7 +134,7 @@ class _RingPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final stroke = size.width * 0.1;
+    final stroke = size.width * 0.095;
     final center = Offset(size.width / 2, size.height / 2);
     final radius = (size.width - stroke) / 2;
 
@@ -153,94 +164,6 @@ class _RingPainter extends CustomPainter {
       oldDelegate.value != value || oldDelegate.color != color;
 }
 
-class LoopPipelineBar extends StatelessWidget {
-  final String activeStage;
-  final bool hasFailure;
-
-  const LoopPipelineBar({
-    super.key,
-    required this.activeStage,
-    required this.hasFailure,
-  });
-
-  static const _stages = [
-    ('UNDERSTAND', '01'),
-    ('PLAN', '02'),
-    ('EXECUTE', '03'),
-    ('VERIFY', '04'),
-    ('ADAPT', '05'),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final activeIdx = activeStage == 'REPORT'
-        ? _stages.length
-        : _stages.indexWhere((s) => s.$1 == activeStage);
-
-    return SizedBox(
-      height: 58,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: _stages.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, idx) {
-          final stage = _stages[idx];
-          final isCurrent = stage.$1 == activeStage;
-          final isDone = activeIdx > idx;
-          final isWarn = isCurrent && stage.$1 == 'ADAPT' && hasFailure;
-
-          final borderColor = isWarn
-              ? AgentXColors.warn
-              : isCurrent
-                  ? AgentXColors.cyan
-                  : isDone
-                      ? AgentXColors.verified.withValues(alpha: 0.45)
-                      : AgentXColors.borderSoft;
-
-          final bgColor = isWarn
-              ? AgentXColors.warn.withValues(alpha: 0.14)
-              : isCurrent
-                  ? AgentXColors.elevated
-                  : AgentXColors.card;
-
-          return Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: bgColor,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: borderColor, width: isCurrent ? 1.4 : 1),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  stage.$2,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: isCurrent ? AgentXColors.cyan : AgentXColors.textMuted,
-                    fontFamily: 'monospace',
-                  ),
-                ),
-                Text(
-                  stage.$1,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.5,
-                    color: AgentXColors.textPrimary,
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
 class ArtifactPanel extends StatelessWidget {
   final TaskArtifact artifact;
   final Map<String, bool> checklistState;
@@ -263,10 +186,10 @@ class ArtifactPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFF0B1427),
-        borderRadius: BorderRadius.circular(14),
+        color: AgentXColors.canvas,
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: AgentXColors.borderSoft),
       ),
       child: Column(
@@ -278,8 +201,8 @@ class ArtifactPanel extends StatelessWidget {
                 child: Text(
                   artifact.title,
                   style: const TextStyle(
-                    color: AgentXColors.cyan,
-                    fontSize: 12.5,
+                    color: AgentXColors.textPrimary,
+                    fontSize: 14,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -288,16 +211,17 @@ class ArtifactPanel extends StatelessWidget {
                 TextButton.icon(
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
-                    foregroundColor: AgentXColors.textPrimary,
+                    foregroundColor: AgentXColors.cyan,
                   ),
                   onPressed: () {
-                    final pts = (artifact.content['points'] as List<dynamic>? ?? []);
+                    final pts =
+                        (artifact.content['points'] as List<dynamic>? ?? []);
                     final code = artifact.content['code'] as String? ?? '';
                     final text = [
                       '# ${artifact.title}',
                       '',
                       ...pts.map((p) => '- $p'),
-                      if (code.isNotEmpty) ...['', '```python', code, '```'],
+                      if (code.isNotEmpty) ...['', '```', code, '```'],
                     ].join('\n');
                     PlatformBridge.shareText(title: artifact.title, text: text);
                   },
@@ -306,7 +230,7 @@ class ArtifactPanel extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           _buildBody(context),
         ],
       ),
@@ -320,29 +244,40 @@ class ArtifactPanel extends StatelessWidget {
         return Column(
           children: blocks.map((raw) {
             final b = raw as Map;
-            return Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
+            return Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AgentXColors.card,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AgentXColors.borderSoft),
+              ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SizedBox(
-                    width: 96,
+                    width: 98,
                     child: Text(
                       b['slot']?.toString() ?? '',
                       style: const TextStyle(
                         fontFamily: 'monospace',
                         fontSize: 11.5,
                         color: AgentXColors.cyan,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
                   Expanded(
                     child: Text(
                       b['focus']?.toString() ?? '',
-                      style: const TextStyle(fontSize: 12.5, color: AgentXColors.textPrimary),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: AgentXColors.textPrimary,
+                        height: 1.35,
+                      ),
                     ),
                   ),
+                  const SizedBox(width: 6),
                   Text(
                     '${b['min'] ?? 60}m',
                     style: const TextStyle(
@@ -365,15 +300,26 @@ class ArtifactPanel extends StatelessWidget {
           children: [
             ...pts.map(
               (pt) => Padding(
-                padding: const EdgeInsets.only(bottom: 5),
+                padding: const EdgeInsets.only(bottom: 8),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('•  ', style: TextStyle(color: AgentXColors.cyan)),
+                    const Padding(
+                      padding: EdgeInsets.only(top: 6),
+                      child: CircleAvatar(
+                        radius: 2.5,
+                        backgroundColor: AgentXColors.cyan,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Text(
                         pt.toString(),
-                        style: const TextStyle(fontSize: 12.5, color: AgentXColors.textSecondary, height: 1.4),
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          color: AgentXColors.textSecondary,
+                          height: 1.45,
+                        ),
                       ),
                     ),
                   ],
@@ -384,18 +330,19 @@ class ArtifactPanel extends StatelessWidget {
               const SizedBox(height: 8),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(10),
+                padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF070D1B),
-                  borderRadius: BorderRadius.circular(10),
+                  color: AgentXColors.card,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AgentXColors.border),
                 ),
                 child: Text(
                   code,
                   style: const TextStyle(
                     fontFamily: 'monospace',
-                    fontSize: 11.5,
-                    color: Color(0xFFCBE3FF),
-                    height: 1.45,
+                    fontSize: 12,
+                    color: AgentXColors.textPrimary,
+                    height: 1.5,
                   ),
                 ),
               ),
@@ -412,36 +359,34 @@ class ArtifactPanel extends StatelessWidget {
             final checked = checklistState[key] ?? false;
             return InkWell(
               onTap: () => onToggleCheck(key, !checked),
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(10),
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 5),
+                padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Icon(
-                      checked ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
-                      size: 19,
-                      color: checked ? AgentXColors.verified : AgentXColors.textMuted,
+                      checked
+                          ? Icons.check_circle_rounded
+                          : Icons.radio_button_unchecked_rounded,
+                      size: 20,
+                      color: checked
+                          ? AgentXColors.verified
+                          : AgentXColors.textMuted,
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Text(
                         item['text']?.toString() ?? '',
                         style: TextStyle(
-                          fontSize: 12.5,
-                          decoration: checked ? TextDecoration.lineThrough : null,
-                          color: checked ? AgentXColors.textMuted : AgentXColors.textPrimary,
+                          fontSize: 13.5,
+                          height: 1.35,
+                          decoration:
+                              checked ? TextDecoration.lineThrough : null,
+                          color: checked
+                              ? AgentXColors.textMuted
+                              : AgentXColors.textPrimary,
                         ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      (item['priority']?.toString() ?? 'med').toUpperCase(),
-                      style: const TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        color: AgentXColors.warn,
-                        fontFamily: 'monospace',
                       ),
                     ),
                   ],
@@ -452,52 +397,75 @@ class ArtifactPanel extends StatelessWidget {
         );
 
       case 'reminder':
-        final eventTitle = artifact.content['eventTitle']?.toString() ?? artifact.title;
-        final whenLabel = artifact.content['whenLabel']?.toString() ?? 'Upcoming';
+        final eventTitle =
+            artifact.content['eventTitle']?.toString() ?? artifact.title;
+        final whenLabel =
+            artifact.content['whenLabel']?.toString() ?? 'Upcoming';
         final offsetHours = artifact.content['offsetHours'] as int? ?? 12;
-        final durationMinutes = artifact.content['durationMinutes'] as int? ?? 45;
+        final durationMinutes =
+            artifact.content['durationMinutes'] as int? ?? 45;
         final ics = artifact.content['ics']?.toString() ?? '';
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Event: $eventTitle',
-              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AgentXColors.textPrimary),
+              eventTitle,
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: AgentXColors.textPrimary,
+              ),
             ),
-            const SizedBox(height: 3),
+            const SizedBox(height: 4),
             Text(
-              'Scheduled: $whenLabel',
-              style: const TextStyle(fontSize: 12, color: AgentXColors.textSecondary),
+              whenLabel,
+              style: const TextStyle(
+                fontSize: 13,
+                color: AgentXColors.textSecondary,
+              ),
             ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
+            const SizedBox(height: 14),
+            Row(
               children: [
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    backgroundColor: AgentXColors.cyan,
-                    foregroundColor: const Color(0xFF06101F),
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AgentXColors.cyan,
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () => PlatformBridge.addToCalendar(
+                      title: eventTitle,
+                      description: 'Scheduled by AgentX.',
+                      offsetHours: offsetHours,
+                      durationMinutes: durationMinutes,
+                    ),
+                    icon: const Icon(Icons.event_available_rounded, size: 17),
+                    label: const Text(
+                      'Add to Calendar',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
                   ),
-                  onPressed: () => PlatformBridge.addToCalendar(
-                    title: eventTitle,
-                    description: 'Scheduled by AgentX verified task loop.',
-                    offsetHours: offsetHours,
-                    durationMinutes: durationMinutes,
-                  ),
-                  icon: const Icon(Icons.event_available_rounded, size: 16),
-                  label: const Text('Add to Calendar', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                 ),
-                OutlinedButton.icon(
+                const SizedBox(width: 8),
+                OutlinedButton(
                   style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
                     foregroundColor: AgentXColors.textPrimary,
                     side: const BorderSide(color: AgentXColors.border),
+                    padding: const EdgeInsets.symmetric(
+                        vertical: 12, horizontal: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
-                  onPressed: () => PlatformBridge.shareText(title: '$eventTitle (.ics)', text: ics),
-                  icon: const Icon(Icons.share_rounded, size: 15),
-                  label: const Text('Share .ics', style: TextStyle(fontSize: 12)),
+                  onPressed: () => PlatformBridge.shareText(
+                    title: '$eventTitle (.ics)',
+                    text: ics,
+                  ),
+                  child: const Icon(Icons.share_rounded, size: 18),
                 ),
               ],
             ),
@@ -516,11 +484,11 @@ class ArtifactPanel extends StatelessWidget {
 
             return Container(
               width: double.infinity,
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.all(11),
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 color: AgentXColors.card,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: AgentXColors.borderSoft),
               ),
               child: Column(
@@ -528,9 +496,14 @@ class ArtifactPanel extends StatelessWidget {
                 children: [
                   Text(
                     'Q${qi + 1}. ${q['prompt']}',
-                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AgentXColors.textPrimary),
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: AgentXColors.textPrimary,
+                      height: 1.35,
+                    ),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
                   ...List.generate(opts.length, (oi) {
                     Color border = AgentXColors.borderSoft;
                     Color fg = AgentXColors.textSecondary;
@@ -547,21 +520,28 @@ class ArtifactPanel extends StatelessWidget {
                       }
                     }
                     return Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.only(bottom: 7),
                       child: InkWell(
                         onTap: () => onPickQuiz(key, oi),
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(10),
                         child: Container(
                           width: double.infinity,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
                           decoration: BoxDecoration(
                             color: bg,
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(10),
                             border: Border.all(color: border),
                           ),
                           child: Text(
                             opts[oi].toString(),
-                            style: TextStyle(fontSize: 12, color: fg, fontWeight: FontWeight.w500),
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: fg,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
                       ),
@@ -571,8 +551,12 @@ class ArtifactPanel extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(
-                        '${picked == answerIdx ? "Correct — " : "Check — "}${q['explanation']}',
-                        style: const TextStyle(fontSize: 11.5, color: AgentXColors.textSecondary),
+                        '${picked == answerIdx ? "Correct — " : "Hint — "}${q['explanation']}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AgentXColors.textSecondary,
+                          height: 1.35,
+                        ),
                       ),
                     ),
                 ],
@@ -588,16 +572,24 @@ class ArtifactPanel extends StatelessWidget {
           children: sections
               .map(
                 (s) => Padding(
-                  padding: const EdgeInsets.only(bottom: 5),
+                  padding: const EdgeInsets.only(bottom: 8),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(Icons.verified_rounded, size: 15, color: AgentXColors.verified),
-                      const SizedBox(width: 8),
+                      const Icon(
+                        Icons.check_circle_rounded,
+                        size: 17,
+                        color: AgentXColors.verified,
+                      ),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: Text(
                           s.toString(),
-                          style: const TextStyle(fontSize: 12.5, color: AgentXColors.textSecondary),
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            color: AgentXColors.textSecondary,
+                            height: 1.35,
+                          ),
                         ),
                       ),
                     ],

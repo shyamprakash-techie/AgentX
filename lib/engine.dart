@@ -7,11 +7,13 @@ import 'models.dart';
 class ToolMeta {
   final String name;
   final String label;
+  final String shortType;
   final String description;
 
   const ToolMeta({
     required this.name,
     required this.label,
+    required this.shortType,
     required this.description,
   });
 }
@@ -20,34 +22,81 @@ const List<ToolMeta> registeredTools = [
   ToolMeta(
     name: 'create_study_schedule',
     label: 'Schedule Builder',
+    shortType: 'Schedule',
     description: 'Creates balanced time-blocked schedules and checks duration totals.',
   ),
   ToolMeta(
     name: 'save_notes_summary',
     label: 'Notes & Cheat-Sheet Writer',
-    description: 'Drafts concise revision takeaways with code references.',
+    shortType: 'Notes',
+    description: 'Drafts concise revision takeaways with optional code examples.',
   ),
   ToolMeta(
     name: 'create_task_checklist',
     label: 'Checklist Generator',
+    shortType: 'Checklist',
     description: 'Produces prioritized, interactive action checklists.',
   ),
   ToolMeta(
     name: 'schedule_reminder',
     label: 'Calendar & ICS Reminder',
+    shortType: 'Reminder',
     description: 'Builds RFC-5545 .ics invites and opens Android Calendar directly.',
   ),
   ToolMeta(
     name: 'generate_practice_quiz',
     label: 'Practice Quiz Generator',
+    shortType: 'Quiz',
     description: 'Generates interactive MCQs and validates answer key bounds.',
   ),
   ToolMeta(
     name: 'compile_mission_report',
     label: 'Readiness Report Compiler',
+    shortType: 'Summary',
     description: 'Bundles final checklists into a shareable markdown pack.',
   ),
 ];
+
+String toolShortLabel(String toolName) {
+  for (final t in registeredTools) {
+    if (t.name == toolName) return t.shortType;
+  }
+  return 'Task';
+}
+
+class GeminiTestResult {
+  final bool ok;
+  final String? model;
+  final String message;
+
+  const GeminiTestResult({
+    required this.ok,
+    this.model,
+    required this.message,
+  });
+}
+
+class MissionCreateResult {
+  final Mission mission;
+  final bool usedGemini;
+  final String? modelUsed;
+  final String? notice;
+
+  const MissionCreateResult({
+    required this.mission,
+    required this.usedGemini,
+    this.modelUsed,
+    this.notice,
+  });
+}
+
+class _GeminiCallResult {
+  final Map<String, dynamic>? plan;
+  final String? modelUsed;
+  final String? error;
+
+  const _GeminiCallResult({this.plan, this.modelUsed, this.error});
+}
 
 final Random _rng = Random();
 
@@ -69,6 +118,13 @@ String _icsTimestamp(DateTime dt) {
   String p(int v) => v.toString().padLeft(2, '0');
   final u = dt.toUtc();
   return '${u.year}${p(u.month)}${p(u.day)}T${p(u.hour)}${p(u.minute)}${p(u.second)}Z';
+}
+
+int _toInt(dynamic value, int fallback) {
+  if (value is int) return value;
+  if (value is num) return value.round();
+  if (value is String) return int.tryParse(value.trim()) ?? fallback;
+  return fallback;
 }
 
 String _buildIcs({
@@ -97,7 +153,148 @@ String _buildIcs({
 }
 
 class AgentXEngine {
-  static Future<Mission> createMission({
+  static const List<String> _preferredModels = [
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-flash-latest',
+    'gemini-2.0-flash',
+  ];
+
+  static String _extractErrorMessage(int statusCode, String bodyStr) {
+    try {
+      final decoded = jsonDecode(bodyStr);
+      if (decoded is Map && decoded['error'] is Map) {
+        final msg = decoded['error']['message']?.toString() ?? '';
+        if (msg.isNotEmpty) {
+          return 'HTTP $statusCode: $msg';
+        }
+      }
+    } catch (_) {}
+    if (statusCode == 400 || statusCode == 401 || statusCode == 403) {
+      return 'Invalid or unauthorized API key (HTTP $statusCode).';
+    }
+    if (statusCode == 404) {
+      return 'Gemini model not found (HTTP 404).';
+    }
+    if (statusCode == 429) {
+      return 'Rate limit or quota reached (HTTP 429).';
+    }
+    return 'Gemini request failed (HTTP $statusCode).';
+  }
+
+  /// Auto-discovers active Flash/Gemini models supported by this API key.
+  static Future<List<String>> _discoverModels(String apiKey) async {
+    HttpClient? client;
+    try {
+      client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+      final uri = Uri.parse(
+        'https://generativelanguage.googleapis.com/v1beta/models',
+      );
+      final req = await client.getUrl(uri);
+      req.headers.set('x-goog-api-key', apiKey);
+      final resp = await req.close().timeout(const Duration(seconds: 12));
+      if (resp.statusCode != 200) return const [];
+      final bodyStr = await resp.transform(utf8.decoder).join();
+      final body = jsonDecode(bodyStr) as Map<String, dynamic>;
+      final models = body['models'] as List<dynamic>? ?? [];
+      final discovered = <String>[];
+      for (final raw in models) {
+        if (raw is! Map) continue;
+        final methods = (raw['supportedGenerationMethods'] as List<dynamic>? ?? [])
+            .map((e) => e.toString())
+            .toList();
+        if (!methods.contains('generateContent')) continue;
+        final fullName = raw['name']?.toString() ?? '';
+        final id = fullName.startsWith('models/')
+            ? fullName.substring('models/'.length)
+            : fullName;
+        if (id.contains('gemini') && !id.contains('embedding') && !id.contains('tts') && !id.contains('imagen')) {
+          discovered.add(id);
+        }
+      }
+      // Prefer flash models first for speed & free-tier compatibility
+      discovered.sort((a, b) {
+        final aFlash = a.contains('flash') ? 0 : 1;
+        final bFlash = b.contains('flash') ? 0 : 1;
+        if (aFlash != bFlash) return aFlash.compareTo(bFlash);
+        return b.compareTo(a);
+      });
+      return discovered;
+    } catch (_) {
+      return const [];
+    } finally {
+      client?.close(force: true);
+    }
+  }
+
+  /// Verifies the user's Gemini API key live and returns the working model ID.
+  static Future<GeminiTestResult> testGeminiKey(String rawKey) async {
+    final apiKey = rawKey.trim();
+    if (apiKey.isEmpty) {
+      return const GeminiTestResult(
+        ok: false,
+        message: 'Please paste your Gemini API key first.',
+      );
+    }
+
+    final discovered = await _discoverModels(apiKey);
+    final candidates = <String>[
+      ..._preferredModels,
+      ...discovered.where((m) => !_preferredModels.contains(m)).take(4),
+    ];
+
+    String lastError = 'Could not reach Gemini API.';
+    for (final model in candidates) {
+      HttpClient? client;
+      try {
+        client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+        final uri = Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
+        );
+        final req = await client.postUrl(uri);
+        req.headers.contentType = ContentType.json;
+        req.headers.set('x-goog-api-key', apiKey);
+        req.write(jsonEncode({
+          'contents': [
+            {
+              'parts': [
+                {'text': 'Reply with OK'}
+              ]
+            }
+          ],
+          'generationConfig': {'maxOutputTokens': 8},
+        }));
+        final resp = await req.close().timeout(const Duration(seconds: 12));
+        final bodyStr = await resp.transform(utf8.decoder).join();
+        if (resp.statusCode == 200) {
+          return GeminiTestResult(
+            ok: true,
+            model: model,
+            message: 'Connected to $model',
+          );
+        }
+        lastError = _extractErrorMessage(resp.statusCode, bodyStr);
+        // Stop immediately on auth/key errors — retrying other models won't fix a bad key
+        if (resp.statusCode == 400 && bodyStr.toLowerCase().contains('api key') ||
+            resp.statusCode == 401 ||
+            resp.statusCode == 403) {
+          return GeminiTestResult(ok: false, message: lastError);
+        }
+      } on SocketException {
+        return const GeminiTestResult(
+          ok: false,
+          message: 'No internet connection. Check Wi-Fi or mobile data.',
+        );
+      } catch (e) {
+        lastError = 'Connection error: $e';
+      } finally {
+        client?.close(force: true);
+      }
+    }
+    return GeminiTestResult(ok: false, message: lastError);
+  }
+
+  static Future<MissionCreateResult> createMissionWithFeedback({
     required String goal,
     required int horizonDays,
     int? failOnTaskOrder,
@@ -106,37 +303,92 @@ class AgentXEngine {
     final sw = Stopwatch()..start();
     Map<String, dynamic>? plan;
     String plannerMode = 'smart-local';
+    String? modelUsed;
+    String? notice;
 
     final key = (geminiApiKey ?? '').trim();
     if (key.isNotEmpty) {
-      plan = await _callGeminiPlanner(goal, horizonDays, key);
-      if (plan != null) plannerMode = 'gemini';
+      final gem = await _callGeminiPlanner(goal, horizonDays, key);
+      if (gem.plan != null) {
+        plan = gem.plan;
+        plannerMode = 'gemini';
+        modelUsed = gem.modelUsed;
+        notice = 'Planned with Gemini (${gem.modelUsed}).';
+      } else {
+        notice = 'Gemini unavailable (${gem.error ?? "unknown error"}) — used offline planner instead.';
+      }
     }
     plan ??= _smartLocalPlanner(goal, horizonDays);
 
     sw.stop();
     final elapsed = max(18, sw.elapsedMilliseconds);
     final missionId = _uid('msn');
-    final title = (plan['title'] as String?) ?? goal;
-    final category = (plan['category'] as String?) ?? 'Mission';
+    final title = (plan['title'] as String?)?.trim().isNotEmpty == true
+        ? (plan['title'] as String).trim()
+        : goal;
+    final category = (plan['category'] as String?)?.trim().isNotEmpty == true
+        ? (plan['category'] as String).trim()
+        : 'Mission';
     final rawTasks = (plan['tasks'] as List<dynamic>? ?? []);
 
     final tasks = <AgentTask>[];
     for (var i = 0; i < rawTasks.length; i++) {
-      final spec = rawTasks[i] as Map<String, dynamic>;
+      final spec = Map<String, dynamic>.from(rawTasks[i] as Map);
       tasks.add(
         AgentTask(
           id: _uid('tsk'),
           order: i + 1,
-          dayLabel: (spec['dayLabel'] as String?) ?? 'Day ${min(i + 1, horizonDays)}',
-          title: (spec['title'] as String?) ?? 'Task ${i + 1}',
-          description: (spec['description'] as String?) ?? '',
+          dayLabel: (spec['dayLabel'] as String?)?.trim().isNotEmpty == true
+              ? (spec['dayLabel'] as String).trim()
+              : 'Day ${min(i + 1, horizonDays)}',
+          title: (spec['title'] as String?)?.trim().isNotEmpty == true
+              ? (spec['title'] as String).trim()
+              : 'Step ${i + 1}',
+          description: (spec['description'] as String?)?.trim() ?? '',
           toolName: (spec['toolName'] as String?) ?? 'create_task_checklist',
-          toolParams: Map<String, dynamic>.from(spec['toolParams'] as Map? ?? {}),
+          toolParams: spec['toolParams'] is Map
+              ? Map<String, dynamic>.from(spec['toolParams'] as Map)
+              : {},
           simulateFailOnce: failOnTaskOrder == (i + 1),
         ),
       );
     }
+
+    final logs = <ExecutionLog>[
+      ExecutionLog(
+        id: _uid('log'),
+        missionId: missionId,
+        missionTitle: title,
+        stage: 'PLAN',
+        level: 'success',
+        message: plannerMode == 'gemini'
+            ? 'Created ${tasks.length} tailored steps using Gemini ($modelUsed).'
+            : 'Created ${tasks.length} steps using offline Smart Planner.',
+        durationMs: elapsed,
+        timestamp: _shortTime(),
+      ),
+      if (notice != null && plannerMode != 'gemini')
+        ExecutionLog(
+          id: _uid('log'),
+          missionId: missionId,
+          missionTitle: title,
+          stage: 'PLAN',
+          level: 'warning',
+          message: notice,
+          durationMs: 0,
+          timestamp: _shortTime(),
+        ),
+      ExecutionLog(
+        id: _uid('log'),
+        missionId: missionId,
+        missionTitle: title,
+        stage: 'UNDERSTAND',
+        level: 'info',
+        message: 'Goal understood: "$goal" ($horizonDays day${horizonDays == 1 ? "" : "s"}).',
+        durationMs: max(8, elapsed ~/ 3),
+        timestamp: _shortTime(),
+      ),
+    ];
 
     final mission = Mission(
       id: missionId,
@@ -148,106 +400,171 @@ class AgentXEngine {
       activeStage: 'PLAN',
       createdAt: _nowIso(),
       tasks: tasks,
-      logs: [
-        ExecutionLog(
-          id: _uid('log'),
-          missionId: missionId,
-          missionTitle: title,
-          stage: 'PLAN',
-          level: 'success',
-          message:
-              'Generated ${tasks.length} ordered executable tasks via ${plannerMode == "gemini" ? "Gemini API" : "Smart Local"} planner.',
-          durationMs: elapsed,
-          timestamp: _shortTime(),
-        ),
-        ExecutionLog(
-          id: _uid('log'),
-          missionId: missionId,
-          missionTitle: title,
-          stage: 'UNDERSTAND',
-          level: 'info',
-          message: 'Parsed goal "$goal" ($horizonDays-day horizon, category: $category).',
-          durationMs: max(8, elapsed ~/ 3),
-          timestamp: _shortTime(),
-        ),
-      ],
+      logs: logs,
     );
-    return mission;
+
+    return MissionCreateResult(
+      mission: mission,
+      usedGemini: plannerMode == 'gemini',
+      modelUsed: modelUsed,
+      notice: notice,
+    );
   }
 
-  static Future<Map<String, dynamic>?> _callGeminiPlanner(
+  static Future<Mission> createMission({
+    required String goal,
+    required int horizonDays,
+    int? failOnTaskOrder,
+    String? geminiApiKey,
+  }) async {
+    final res = await createMissionWithFeedback(
+      goal: goal,
+      horizonDays: horizonDays,
+      failOnTaskOrder: failOnTaskOrder,
+      geminiApiKey: geminiApiKey,
+    );
+    return res.mission;
+  }
+
+  static String _stripJsonFences(String text) {
+    var cleaned = text.trim();
+    if (cleaned.startsWith('```')) {
+      final firstNewline = cleaned.indexOf('\n');
+      if (firstNewline != -1) {
+        cleaned = cleaned.substring(firstNewline + 1);
+      }
+      final lastFence = cleaned.lastIndexOf('```');
+      if (lastFence != -1) {
+        cleaned = cleaned.substring(0, lastFence);
+      }
+    }
+    cleaned = cleaned.trim();
+    final startObj = cleaned.indexOf('{');
+    final endObj = cleaned.lastIndexOf('}');
+    if (startObj != -1 && endObj > startObj) {
+      cleaned = cleaned.substring(startObj, endObj + 1);
+    }
+    return cleaned;
+  }
+
+  static Future<_GeminiCallResult> _callGeminiPlanner(
     String goal,
     int horizonDays,
     String apiKey,
   ) async {
     final allowed = registeredTools.map((t) => t.name).toList();
     final prompt = '''
-You are AgentX, a mobile task planning and verified execution agent.
-Break this goal into 5 to 6 ordered, executable tasks across $horizonDays days.
-Use ONLY these exact toolName values: $allowed.
-Goal: "$goal"
+You are AgentX, a helpful task planning assistant for students and everyday goals.
+Create a practical, specific, step-by-step plan of 5 to 6 tasks spread across $horizonDays day(s) for this exact goal:
 
-Return STRICT JSON (no markdown fences):
+"$goal"
+
+Use ONLY these exact toolName values:
+$allowed
+
+Return ONLY valid JSON (no markdown fences, no commentary) matching this exact schema, filling EVERY toolParams field with concrete, tailored content specifically for "$goal":
 {
-  "title": "Short title max 6 words",
-  "category": "Study | Engineering | Hackathon | Event | Personal",
+  "title": "Clear short title (max 6 words)",
+  "category": "Study | Coding | Event | Health | Travel | Personal",
   "tasks": [
     {
       "dayLabel": "Day 1",
-      "title": "Task title",
-      "description": "Concrete outcome",
-      "toolName": "one of allowed",
-      "toolParams": {}
+      "title": "Clear action title",
+      "description": "One short, friendly sentence explaining what gets done",
+      "toolName": "create_study_schedule",
+      "toolParams": {
+        "blocks": [
+          {"slot": "09:00 - 10:30", "focus": "Specific focus activity", "min": 90}
+        ]
+      }
     }
   ]
 }
+
+Exact toolParams schema for each toolName:
+- "create_study_schedule": {"blocks": [{"slot": "09:00 - 10:30", "focus": "...", "min": 90}, ... (2 to 4 blocks)]}
+- "save_notes_summary": {"topic": "...", "points": ["concise bullet 1", "bullet 2", "bullet 3", "bullet 4"], "code": "optional short snippet or empty string"}
+- "create_task_checklist": {"items": [{"text": "action item", "priority": "high"}, {"text": "...", "priority": "medium"}, ... (3 to 5 items)]}
+- "schedule_reminder": {"offsetHours": 18, "durationMinutes": 45}
+- "generate_practice_quiz": {"questions": [{"id": "q1", "prompt": "question tailored to the goal", "options": ["opt A", "opt B", "opt C", "opt D"], "answerIndex": 0, "explanation": "short explanation"}, ... (3 questions)]}
+- "compile_mission_report": {"sections": ["readiness check 1", "check 2", "check 3"]}
+
+Make every step genuinely useful and specific to "$goal". Avoid generic filler.
 ''';
-    HttpClient? client;
-    try {
-      client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
-      final uri = Uri.parse(
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$apiKey',
-      );
-      final req = await client.postUrl(uri);
-      req.headers.contentType = ContentType.json;
-      req.write(jsonEncode({
-        'contents': [
-          {
-            'parts': [
-              {'text': prompt}
-            ]
+
+    final discovered = await _discoverModels(apiKey);
+    final candidates = <String>[
+      ..._preferredModels,
+      ...discovered.where((m) => !_preferredModels.contains(m)).take(4),
+    ];
+
+    String lastError = 'Could not connect to Gemini API.';
+    for (final model in candidates) {
+      HttpClient? client;
+      try {
+        client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+        final uri = Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
+        );
+        final req = await client.postUrl(uri);
+        req.headers.contentType = ContentType.json;
+        req.headers.set('x-goog-api-key', apiKey);
+        req.write(jsonEncode({
+          'contents': [
+            {
+              'parts': [
+                {'text': prompt}
+              ]
+            }
+          ],
+          'generationConfig': {
+            'temperature': 0.35,
+            'responseMimeType': 'application/json',
+          },
+        }));
+        final resp = await req.close().timeout(const Duration(seconds: 22));
+        final bodyStr = await resp.transform(utf8.decoder).join();
+        if (resp.statusCode != 200) {
+          lastError = _extractErrorMessage(resp.statusCode, bodyStr);
+          if (resp.statusCode == 400 && bodyStr.toLowerCase().contains('api key') ||
+              resp.statusCode == 401 ||
+              resp.statusCode == 403) {
+            return _GeminiCallResult(error: lastError);
           }
-        ],
-        'generationConfig': {
-          'temperature': 0.3,
-          'responseMimeType': 'application/json',
-        },
-      }));
-      final resp = await req.close().timeout(const Duration(seconds: 16));
-      if (resp.statusCode != 200) return null;
-      final bodyStr = await resp.transform(utf8.decoder).join();
-      final body = jsonDecode(bodyStr) as Map<String, dynamic>;
-      var text = ((body['candidates'] as List).first['content']['parts'] as List)
-          .first['text'] as String;
-      text = text.trim();
-      if (text.startsWith('```')) {
-        text = text.replaceAll('```json', '').replaceAll('```', '').trim();
-      }
-      final parsed = jsonDecode(text) as Map<String, dynamic>;
-      final tasks = parsed['tasks'] as List<dynamic>? ?? [];
-      if (tasks.isEmpty) return null;
-      for (final raw in tasks) {
-        final t = raw as Map<String, dynamic>;
-        if (!allowed.contains(t['toolName'])) {
-          t['toolName'] = 'create_task_checklist';
+          continue;
         }
+
+        final body = jsonDecode(bodyStr) as Map<String, dynamic>;
+        final candidatesList = body['candidates'] as List<dynamic>? ?? [];
+        if (candidatesList.isEmpty) {
+          lastError = 'Gemini returned an empty response.';
+          continue;
+        }
+        final parts = (candidatesList.first['content']?['parts'] as List<dynamic>? ?? []);
+        final rawText = parts.map((p) => p['text']?.toString() ?? '').join('\n');
+        final parsed = jsonDecode(_stripJsonFences(rawText)) as Map<String, dynamic>;
+        final tasks = parsed['tasks'] as List<dynamic>? ?? [];
+        if (tasks.isEmpty) {
+          lastError = 'Gemini returned no tasks.';
+          continue;
+        }
+
+        for (final raw in tasks) {
+          if (raw is! Map) continue;
+          if (!allowed.contains(raw['toolName'])) {
+            raw['toolName'] = 'create_task_checklist';
+          }
+        }
+        return _GeminiCallResult(plan: parsed, modelUsed: model);
+      } on SocketException {
+        return const _GeminiCallResult(error: 'No internet connection');
+      } catch (e) {
+        lastError = 'Could not parse response: $e';
+      } finally {
+        client?.close(force: true);
       }
-      return parsed;
-    } catch (_) {
-      return null;
-    } finally {
-      client?.close(force: true);
     }
+    return _GeminiCallResult(error: lastError);
   }
 
   static Map<String, dynamic> _smartLocalPlanner(String goal, int days) {
@@ -264,68 +581,70 @@ Return STRICT JSON (no markdown fences):
     if (lower.contains('workshop') || lower.contains('event') || lower.contains('club')) {
       return _eventPlan(goal, days);
     }
-    final shortTitle = goal.length > 38 ? '${goal.substring(0, 35).trim()}...' : goal.trim();
+    final cleanGoal = goal.trim();
+    final shortTitle = cleanGoal.length > 36 ? '${cleanGoal.substring(0, 33).trim()}...' : cleanGoal;
     return {
       'title': shortTitle,
       'category': 'Personal',
       'tasks': [
         {
           'dayLabel': 'Day 1',
-          'title': 'Build Time-Blocked Action Plan',
-          'description': 'Structure realistic focus blocks across $days day(s).',
+          'title': 'Plan your time blocks',
+          'description': 'Divide "$shortTitle" into realistic daily focus slots.',
           'toolName': 'create_study_schedule',
           'toolParams': {
             'blocks': [
-              {'slot': '09:00 - 10:30', 'focus': 'Clarify milestones & success criteria', 'min': 90},
-              {'slot': '14:00 - 16:00', 'focus': 'Core execution sprint', 'min': 120},
-              {'slot': '18:00 - 19:00', 'focus': 'Verify progress & close gaps', 'min': 60},
+              {'slot': '09:00 - 10:30', 'focus': 'Outline key milestones for $shortTitle', 'min': 90},
+              {'slot': '14:00 - 16:00', 'focus': 'Deep work session on main task', 'min': 120},
+              {'slot': '18:00 - 19:00', 'focus': 'Review progress and adjust tomorrow', 'min': 60},
             ]
           },
         },
         {
           'dayLabel': 'Day 1',
-          'title': 'Save Key Brief & Notes',
-          'description': 'Write down primary deliverables, blockers, and reference notes.',
+          'title': 'Write quick notes & key steps',
+          'description': 'Capture the core things to remember for this goal.',
           'toolName': 'save_notes_summary',
           'toolParams': {
-            'topic': 'Execution Brief — $shortTitle',
+            'topic': 'Key Notes — $shortTitle',
             'points': [
-              'Goal: $goal',
-              'Target completion window: $days day(s).',
-              'Finish one verified end-to-end milestone before polishing details.',
+              'Goal: $cleanGoal',
+              'Target timeline: $days day${days == 1 ? "" : "s"}.',
+              'Start with the highest-impact step first while energy is fresh.',
+              'Add your Gemini API key in System for fully custom AI-generated plans.',
             ],
           },
         },
         {
           'dayLabel': 'Day ${min(2, days)}',
-          'title': 'Create Prioritized Checklist',
-          'description': 'Break the mission into concrete checkable sub-tasks.',
+          'title': 'Complete action checklist',
+          'description': 'Work through concrete bite-sized items one by one.',
           'toolName': 'create_task_checklist',
           'toolParams': {
             'items': [
-              {'text': 'Complete highest-priority deliverable first', 'priority': 'high'},
-              {'text': 'Verify result matches original goal', 'priority': 'high'},
-              {'text': 'Capture notes or screenshots for review', 'priority': 'medium'},
+              {'text': 'Finish the main first draft or milestone for $shortTitle', 'priority': 'high'},
+              {'text': 'Review quality and fix any missing pieces', 'priority': 'high'},
+              {'text': 'Save or back up your final work', 'priority': 'medium'},
             ]
           },
         },
         {
           'dayLabel': 'Day ${min(2, days)}',
-          'title': 'Schedule Checkpoint Reminder',
-          'description': 'Set a calendar reminder to check progress and adapt if needed.',
+          'title': 'Set a check-in reminder',
+          'description': 'Add a quick reminder to your phone calendar so you stay on track.',
           'toolName': 'schedule_reminder',
           'toolParams': {'offsetHours': 18, 'durationMinutes': 30},
         },
         {
           'dayLabel': 'Day $days',
-          'title': 'Compile Final Readiness Report',
-          'description': 'Summarize verified tasks and prepare final handoff.',
+          'title': 'Final readiness check',
+          'description': 'Verify everything is wrapped up before your deadline.',
           'toolName': 'compile_mission_report',
           'toolParams': {
             'sections': [
-              'Core milestones executed and passed verification checks.',
-              'Supporting brief and checklist saved on device.',
-              'Reminder scheduled and ready in calendar.',
+              'Main deliverables for "$shortTitle" completed.',
+              'Notes and checklist reviewed on device.',
+              'Follow-up reminder added to calendar.',
             ]
           },
         },
@@ -334,13 +653,13 @@ Return STRICT JSON (no markdown fences):
   }
 
   static Map<String, dynamic> _pythonExamPlan() => {
-        'title': 'Python Exam Prep Sprint',
+        'title': 'Python Exam Prep',
         'category': 'Study',
         'tasks': [
           {
             'dayLabel': 'Day 1',
-            'title': 'Build 3-Day Python Study Schedule',
-            'description': 'Allocate core concepts, hands-on coding drills, and evening active recall.',
+            'title': 'Create 3-day study schedule',
+            'description': 'Split topics into morning learning, practice coding, and quick revision.',
             'toolName': 'create_study_schedule',
             'toolParams': {
               'blocks': [
@@ -352,8 +671,8 @@ Return STRICT JSON (no markdown fences):
           },
           {
             'dayLabel': 'Day 1',
-            'title': 'Create Core Syntax & OOP Notes',
-            'description': 'Summarize mutability rules, comprehensions, and exception flow into a cheat-sheet.',
+            'title': 'Review Python cheat-sheet notes',
+            'description': 'Quick summary of mutability, comprehensions, and exception handling.',
             'toolName': 'save_notes_summary',
             'toolParams': {
               'topic': 'Python Exam Cheat-Sheet',
@@ -370,8 +689,8 @@ Return STRICT JSON (no markdown fences):
           },
           {
             'dayLabel': 'Day 2',
-            'title': 'Build Practice Problem Checklist',
-            'description': 'Track high-yield problems across dicts, recursion, OOP, and CSV parsing.',
+            'title': 'Finish practice coding checklist',
+            'description': 'Tick off the highest-yield exam problems as you solve them.',
             'toolName': 'create_task_checklist',
             'toolParams': {
               'items': [
@@ -384,15 +703,15 @@ Return STRICT JSON (no markdown fences):
           },
           {
             'dayLabel': 'Day 2',
-            'title': 'Schedule Timed Mock Exam Reminder',
-            'description': 'Add a 60-minute closed-book mock exam reminder directly to your phone calendar.',
+            'title': 'Schedule mock exam reminder',
+            'description': 'Add a 60-minute practice exam event directly to your phone calendar.',
             'toolName': 'schedule_reminder',
             'toolParams': {'offsetHours': 18, 'durationMinutes': 60},
           },
           {
             'dayLabel': 'Day 3',
-            'title': 'Run Adaptive Python Practice Quiz',
-            'description': 'Validate mastery with interactive MCQs covering exam-critical traps.',
+            'title': 'Take Python practice quiz',
+            'description': 'Test yourself on common exam traps with instant explanations.',
             'toolName': 'generate_practice_quiz',
             'toolParams': {
               'questions': [
@@ -439,8 +758,8 @@ Return STRICT JSON (no markdown fences):
           },
           {
             'dayLabel': 'Day 3',
-            'title': 'Compile Final Exam Readiness Pack',
-            'description': 'Bundle verified milestones into a shareable pre-exam checklist.',
+            'title': 'Generate final readiness summary',
+            'description': 'Bundle all verified prep steps into a quick exam-day summary.',
             'toolName': 'compile_mission_report',
             'toolParams': {
               'sections': [
@@ -460,7 +779,7 @@ Return STRICT JSON (no markdown fences):
         'tasks': [
           {
             'dayLabel': 'Day 1',
-            'title': 'Build Normalization & SQL Schedule',
+            'title': 'Build SQL & normalization schedule',
             'description': 'Split $days days across ER diagrams, SQL joins, normalization, and transactions.',
             'toolName': 'create_study_schedule',
             'toolParams': {
@@ -473,8 +792,8 @@ Return STRICT JSON (no markdown fences):
           },
           {
             'dayLabel': 'Day 1',
-            'title': 'Draft Viva Cheat-Sheet',
-            'description': 'Condense ACID, joins, keys, and normal forms into quick oral answers.',
+            'title': 'Review viva quick notes',
+            'description': 'Short oral answers for ACID, keys, joins, and normal forms.',
             'toolName': 'save_notes_summary',
             'toolParams': {
               'topic': 'DBMS Viva Quick Notes',
@@ -490,8 +809,8 @@ Return STRICT JSON (no markdown fences):
           },
           {
             'dayLabel': 'Day ${min(2, days)}',
-            'title': 'Practice SQL & ER Checklist',
-            'description': 'Track essential diagrams and query patterns before viva day.',
+            'title': 'Finish SQL practice checklist',
+            'description': 'Tick off key diagrams and query drills before viva day.',
             'toolName': 'create_task_checklist',
             'toolParams': {
               'items': [
@@ -503,15 +822,15 @@ Return STRICT JSON (no markdown fences):
           },
           {
             'dayLabel': 'Day ${min(2, days)}',
-            'title': 'Schedule Rapid Viva Mock',
-            'description': 'Set a calendar reminder for a 30-minute oral recall drill.',
+            'title': 'Schedule viva mock reminder',
+            'description': 'Add a 30-minute oral revision reminder to your calendar.',
             'toolName': 'schedule_reminder',
             'toolParams': {'offsetHours': 20, 'durationMinutes': 30},
           },
           {
             'dayLabel': 'Day $days',
-            'title': 'Run DBMS Verification Quiz',
-            'description': 'Self-test key database theory concepts with instant explanations.',
+            'title': 'Take DBMS practice quiz',
+            'description': 'Quick check on core database concepts with explanations.',
             'toolName': 'generate_practice_quiz',
             'toolParams': {
               'questions': [
@@ -537,63 +856,63 @@ Return STRICT JSON (no markdown fences):
 
   static Map<String, dynamic> _hackathonPlan(String goal, int days) => {
         'title': 'Hackathon MVP Sprint',
-        'category': 'Hackathon',
+        'category': 'Coding',
         'tasks': [
           {
             'dayLabel': 'Day 1',
-            'title': 'Time-Box Build & Pitch Milestones',
-            'description': 'Keep engineering focused so the pitch deck gets proper polish.',
+            'title': 'Plan build & demo timeline',
+            'description': 'Time-box coding so your presentation stays sharp.',
             'toolName': 'create_study_schedule',
             'toolParams': {
               'blocks': [
                 {'slot': '09:00 - 11:00', 'focus': 'Architecture & core data model', 'min': 120},
-                {'slot': '11:30 - 15:30', 'focus': 'End-to-end feature vertical slice', 'min': 240},
-                {'slot': '16:00 - 17:30', 'focus': 'UI polish, demo script & dry run', 'min': 90},
+                {'slot': '11:30 - 15:30', 'focus': 'Core working feature flow', 'min': 240},
+                {'slot': '16:00 - 17:30', 'focus': 'UI polish & demo dry run', 'min': 90},
               ]
             },
           },
           {
             'dayLabel': 'Day 1',
-            'title': 'Draft Architecture & Judge Pitch Brief',
-            'description': 'Clarify the core problem, differentiation, and live demo loop.',
+            'title': 'Write judge pitch notes',
+            'description': 'Key talking points for problem, solution, and live demo.',
             'toolName': 'save_notes_summary',
             'toolParams': {
               'topic': 'Hackathon Pitch Brief',
               'points': [
                 'Lead with the real-world user pain point in 20 seconds.',
-                'Demo one complete working flow end-to-end — avoid broken tabs.',
-                'Show failure recovery & verification: judges love visible reliability.',
+                'Demo one complete working flow end-to-end.',
+                'Highlight verification & error recovery — judges love reliability.',
               ],
             },
           },
           {
             'dayLabel': 'Day $days',
-            'title': 'Pre-Demo QA Checklist',
-            'description': 'Verify every demo step before stepping in front of judges.',
+            'title': 'Complete pre-demo QA checklist',
+            'description': 'Confirm every step works cleanly before presenting.',
             'toolName': 'create_task_checklist',
             'toolParams': {
               'items': [
-                {'text': 'Test full happy-path demo offline on device', 'priority': 'high'},
-                {'text': 'Seed realistic sample data before presenting', 'priority': 'high'},
-                {'text': 'Prepare backup screen recording just in case', 'priority': 'medium'},
+                {'text': 'Test full happy-path demo on device', 'priority': 'high'},
+                {'text': 'Prepare sample data before judges arrive', 'priority': 'high'},
+                {'text': 'Record a quick backup demo video', 'priority': 'medium'},
               ]
             },
           },
           {
             'dayLabel': 'Day $days',
-            'title': 'Schedule Pitch Dry-Run Reminder',
-            'description': 'Reserve 30 minutes for a timed Q&A rehearsal.',
+            'title': 'Schedule pitch rehearsal',
+            'description': 'Set a calendar reminder for a timed Q&A run.',
             'toolName': 'schedule_reminder',
             'toolParams': {'offsetHours': 6, 'durationMinutes': 30},
           },
           {
             'dayLabel': 'Day $days',
-            'title': 'Compile Submission Readiness Pack',
-            'description': 'Final verification checklist for slides, APK, and Q&A.',
+            'title': 'Build submission summary',
+            'description': 'Final readiness check for slides, APK, and Q&A.',
             'toolName': 'compile_mission_report',
             'toolParams': {
               'sections': [
-                'Prototype verified on real Android device.',
+                'Prototype verified on Android device.',
                 'Architecture & differentiators ready for Q&A.',
                 'Final pitch timed under 3 minutes.',
               ]
@@ -603,13 +922,13 @@ Return STRICT JSON (no markdown fences):
       };
 
   static Map<String, dynamic> _eventPlan(String goal, int days) => {
-        'title': 'Campus Workshop Execution',
+        'title': 'Campus Workshop Plan',
         'category': 'Event',
         'tasks': [
           {
             'dayLabel': 'Day 1',
-            'title': 'Draft Event Timeline',
-            'description': 'Map setup, registration, hands-on session, and wrap-up slots.',
+            'title': 'Draft workshop schedule',
+            'description': 'Plan setup, registration, hands-on session, and wrap-up.',
             'toolName': 'create_study_schedule',
             'toolParams': {
               'blocks': [
@@ -621,28 +940,28 @@ Return STRICT JSON (no markdown fences):
           },
           {
             'dayLabel': 'Day 2',
-            'title': 'Logistics Checklist',
-            'description': 'Coordinate volunteers, posters, attendance sheet, and refreshments.',
+            'title': 'Finish logistics checklist',
+            'description': 'Coordinate hall booking, invites, and attendance.',
             'toolName': 'create_task_checklist',
             'toolParams': {
               'items': [
                 {'text': 'Confirm seminar hall booking & microphone', 'priority': 'high'},
-                {'text': 'Publish RSVP link to college WhatsApp groups', 'priority': 'high'},
-                {'text': 'Prepare QR feedback form & certificate sheet', 'priority': 'medium'},
+                {'text': 'Share RSVP link in college groups', 'priority': 'high'},
+                {'text': 'Prepare QR feedback form & certificates', 'priority': 'medium'},
               ]
             },
           },
           {
             'dayLabel': 'Day 2',
-            'title': 'Schedule Speaker Sync Reminder',
-            'description': 'Send calendar reminder for final slide check.',
+            'title': 'Schedule speaker check-in',
+            'description': 'Calendar reminder for final slide rehearsal.',
             'toolName': 'schedule_reminder',
             'toolParams': {'offsetHours': 24, 'durationMinutes': 30},
           },
           {
             'dayLabel': 'Day $days',
-            'title': 'Compile Event Readiness Pack',
-            'description': 'Verify all pre-event sign-offs before doors open.',
+            'title': 'Final event readiness summary',
+            'description': 'Confirm all sign-offs before doors open.',
             'toolName': 'compile_mission_report',
             'toolParams': {
               'sections': [
@@ -673,7 +992,7 @@ Return STRICT JSON (no markdown fences):
         missionTitle: mission.title,
         stage: 'EXECUTE',
         level: 'info',
-        message: 'Running "${task.title}" via ${task.toolName} (attempt #${task.attempts}).',
+        message: 'Running "${task.title}" (attempt #${task.attempts}).',
         durationMs: 14,
         timestamp: _shortTime(),
       ),
@@ -681,22 +1000,21 @@ Return STRICT JSON (no markdown fences):
 
     if (shouldFail) {
       task.status = 'failed';
-      task.errorMessage =
-          'Simulated external timeout in ${task.toolName}. No output artifact committed.';
+      task.errorMessage = 'Simulated timeout while running "${task.title}". No result saved.';
       task.verification = VerificationResult(
         verified: false,
-        summary: 'Verification failed — blocked until recovery succeeds.',
+        summary: 'Needs retry — step was not marked done.',
         checkedAt: _nowIso(),
         checks: [
           VerificationCheck(
-            name: 'Tool execution returned payload',
+            name: 'Output created',
             passed: false,
             detail: task.errorMessage!,
           ),
           const VerificationCheck(
-            name: 'Status gate locked',
+            name: 'Safety lock active',
             passed: true,
-            detail: 'Task kept out of Verified state until retry succeeds.',
+            detail: 'Kept incomplete until fixed and verified.',
           ),
         ],
       );
@@ -709,7 +1027,7 @@ Return STRICT JSON (no markdown fences):
           missionTitle: mission.title,
           stage: 'VERIFY',
           level: 'error',
-          message: 'Verification FAILED for "${task.title}". Triggering recovery option.',
+          message: 'Check failed on "${task.title}". Ready for Fix & Retry.',
           durationMs: 11,
           timestamp: _shortTime(),
         ),
@@ -717,7 +1035,6 @@ Return STRICT JSON (no markdown fences):
       return;
     }
 
-    // Build concrete artifact per tool
     final artifact = _produceArtifact(mission.goal, task);
     task.artifact = artifact;
     final checks = _verifyArtifact(task, artifact);
@@ -727,8 +1044,8 @@ Return STRICT JSON (no markdown fences):
     task.verification = VerificationResult(
       verified: allOk,
       summary: allOk
-          ? 'Verified ($passedCount/${checks.length} checks passed).'
-          : 'Verification incomplete ($passedCount/${checks.length} checks passed).',
+          ? 'Verified ($passedCount/${checks.length} checks passed)'
+          : 'Incomplete ($passedCount/${checks.length} checks passed)',
       checks: checks,
       checkedAt: _nowIso(),
     );
@@ -743,7 +1060,7 @@ Return STRICT JSON (no markdown fences):
         missionTitle: mission.title,
         stage: 'VERIFY',
         level: allOk ? 'success' : 'error',
-        message: 'Verified "${task.title}" — ${task.verification!.summary}',
+        message: 'Verified "${task.title}" — ${task.verification!.summary}.',
         durationMs: 22,
         timestamp: _shortTime(),
       ),
@@ -761,7 +1078,7 @@ Return STRICT JSON (no markdown fences):
         missionTitle: mission.title,
         stage: 'ADAPT',
         level: 'warning',
-        message: 'Adapting "${task.title}": clearing failed state and retrying cleanly.',
+        message: 'Retrying "${task.title}" with a clean run.',
         durationMs: 16,
         timestamp: _shortTime(),
       ),
@@ -774,24 +1091,21 @@ Return STRICT JSON (no markdown fences):
       if (task.status == 'pending' || task.status == 'adapted') {
         executeTask(mission, task);
         if (task.status == 'failed') {
-          return false; // Paused on controlled failure
+          return false;
         }
       }
     }
     return true;
   }
 
-  static void adaptMission(Mission mission, {String reason = 'Fell behind schedule'}) {
+  static void adaptMission(Mission mission, {String reason = 'Running behind schedule'}) {
     var revised = 0;
     for (final task in mission.tasks) {
       if (task.status == 'pending' || task.status == 'failed') {
-        task.dayLabel = 'Catch-Up (≤2d)';
+        task.dayLabel = 'Catch-Up';
         task.status = 'adapted';
         task.simulateFailOnce = false;
         task.errorMessage = null;
-        if (!task.title.startsWith('[Revised] ')) {
-          task.title = '[Revised] ${task.title}';
-        }
         revised++;
       }
     }
@@ -800,15 +1114,15 @@ Return STRICT JSON (no markdown fences):
       AgentTask(
         id: _uid('tsk'),
         order: mission.tasks.length + 1,
-        dayLabel: 'Catch-Up (≤2d)',
-        title: 'Compressed Focus Review & Recovery Check',
-        description: 'Auto-inserted after adaptation: $reason',
+        dayLabel: 'Catch-Up',
+        title: 'Quick catch-up focus list',
+        description: 'Added automatically so you can finish essentials first.',
         toolName: 'create_task_checklist',
         toolParams: {
           'items': [
-            {'text': 'Complete highest-weight pending task first (80/20 rule)', 'priority': 'high'},
-            {'text': 'Skip optional extras until core checks pass', 'priority': 'high'},
-            {'text': 'Do a 20-minute rapid recall pass before deadline', 'priority': 'medium'},
+            {'text': 'Finish the single most important step first', 'priority': 'high'},
+            {'text': 'Skip optional extras until core tasks are done', 'priority': 'high'},
+            {'text': 'Do a 20-minute quick recap before your deadline', 'priority': 'medium'},
           ]
         },
         status: 'pending',
@@ -824,48 +1138,141 @@ Return STRICT JSON (no markdown fences):
         missionTitle: mission.title,
         stage: 'ADAPT',
         level: 'warning',
-        message:
-            'Plan revised: updated $revised task(s) into Catch-Up window and added focus review.',
+        message: 'Moved $revised remaining step(s) to Catch-Up and added a focus list.',
         durationMs: 28,
         timestamp: _shortTime(),
       ),
     );
   }
 
+  /// Handles tapping the checkbox on a task inside the Execute Checklist.
+  /// Checking runs & verifies the task automatically; unchecking moves it back to Pending.
+  static void toggleTaskCompleted(
+    Mission mission,
+    AgentTask task,
+    bool completed,
+  ) {
+    if (completed) {
+      if (task.status == 'verified') return;
+      executeTask(mission, task, forceFailure: false);
+    } else {
+      task.status = 'pending';
+      mission.activeStage = 'EXECUTE';
+      mission.logs.insert(
+        0,
+        ExecutionLog(
+          id: _uid('log'),
+          missionId: mission.id,
+          missionTitle: mission.title,
+          stage: 'EXECUTE',
+          level: 'info',
+          message: 'Moved "${task.title}" back to Pending.',
+          durationMs: 5,
+          timestamp: _shortTime(),
+        ),
+      );
+    }
+  }
+
+  /// Adds a user-entered custom task to an existing mission checklist.
+  static AgentTask addCustomTask(
+    Mission mission, {
+    required String title,
+    String description = '',
+    String dayLabel = 'Custom',
+    String toolName = 'create_task_checklist',
+  }) {
+    final cleanTitle = title.trim();
+    final task = AgentTask(
+      id: _uid('tsk'),
+      order: mission.tasks.length + 1,
+      dayLabel: dayLabel,
+      title: cleanTitle,
+      description: description.trim().isNotEmpty
+          ? description.trim()
+          : 'Custom task added to your plan.',
+      toolName: toolName,
+      toolParams: {
+        'items': [
+          {'text': cleanTitle, 'priority': 'high'},
+          {'text': 'Verify output is complete', 'priority': 'medium'},
+        ],
+      },
+      status: 'pending',
+    );
+    mission.tasks.add(task);
+    mission.logs.insert(
+      0,
+      ExecutionLog(
+        id: _uid('log'),
+        missionId: mission.id,
+        missionTitle: mission.title,
+        stage: 'PLAN',
+        level: 'info',
+        message: 'Added custom task "$cleanTitle" ($dayLabel).',
+        durationMs: 4,
+        timestamp: _shortTime(),
+      ),
+    );
+    return task;
+  }
+
   static TaskArtifact _produceArtifact(String goal, AgentTask task) {
     final p = task.toolParams;
     switch (task.toolName) {
       case 'create_study_schedule':
-        final blocks = (p['blocks'] as List<dynamic>?) ??
-            [
-              {'slot': '09:00 - 11:00', 'focus': 'Core concepts for ${task.title}', 'min': 120},
-              {'slot': '14:00 - 15:30', 'focus': 'Hands-on exercises & examples', 'min': 90},
-            ];
+        final rawBlocks = (p['blocks'] as List<dynamic>?) ?? const [];
+        final blocks = rawBlocks.isNotEmpty
+            ? rawBlocks.map((b) {
+                final m = Map<String, dynamic>.from(b as Map);
+                return {
+                  'slot': (m['slot'] ?? m['time'] ?? '09:00 - 10:30').toString(),
+                  'focus': (m['focus'] ?? m['activity'] ?? m['title'] ?? task.title).toString(),
+                  'min': _toInt(m['min'] ?? m['duration_min'] ?? m['durationMinutes'], 60),
+                };
+              }).toList()
+            : [
+                {'slot': '09:00 - 11:00', 'focus': 'Focus on ${task.title}', 'min': 120},
+                {'slot': '14:00 - 15:30', 'focus': 'Practice & review', 'min': 90},
+              ];
         return TaskArtifact(
           kind: 'schedule',
-          title: '${task.dayLabel} Study Schedule',
+          title: '${task.dayLabel} Schedule',
           content: {'blocks': blocks},
         );
 
       case 'save_notes_summary':
-        final points = (p['points'] as List<dynamic>?) ??
-            [
-              'Focus on minimal working examples first.',
-              'Review edge cases before the deadline.',
-            ];
-        final code = (p['code'] as String?) ?? '';
+        final rawPts = (p['points'] ?? p['key_points'] ?? p['bullets']) as List<dynamic>?;
+        final points = (rawPts != null && rawPts.isNotEmpty)
+            ? rawPts.map((e) => e.toString()).toList()
+            : [
+                'Focus on core ideas first for "$goal".',
+                'Write down examples and common mistakes.',
+              ];
+        final code = (p['code'] ?? p['code_snippet'] ?? '').toString();
         return TaskArtifact(
           kind: 'notes',
-          title: (p['topic'] as String?) ?? task.title,
+          title: (p['topic'] ?? task.title).toString(),
           content: {'points': points, 'code': code},
         );
 
       case 'create_task_checklist':
-        final items = (p['items'] as List<dynamic>?) ??
-            [
-              {'text': 'Complete core milestone for ${task.title}', 'priority': 'high'},
-              {'text': 'Double-check final output quality', 'priority': 'medium'},
-            ];
+        final rawItems = (p['items'] as List<dynamic>?) ?? const [];
+        final items = rawItems.isNotEmpty
+            ? rawItems.map((it) {
+                if (it is String) {
+                  return {'text': it, 'priority': 'medium'};
+                }
+                final m = Map<String, dynamic>.from(it as Map);
+                return {
+                  'text': (m['text'] ?? m['title'] ?? 'Complete step').toString(),
+                  'priority': (m['priority'] ?? 'medium').toString(),
+                };
+              }).toList()
+            : [
+                {'text': 'Complete core part of ${task.title}', 'priority': 'high'},
+                {'text': 'Double-check final result', 'priority': 'medium'},
+              ];
         return TaskArtifact(
           kind: 'checklist',
           title: 'Checklist — ${task.title}',
@@ -873,8 +1280,8 @@ Return STRICT JSON (no markdown fences):
         );
 
       case 'schedule_reminder':
-        final offsetHours = (p['offsetHours'] as int?) ?? 18;
-        final durationMinutes = (p['durationMinutes'] as int?) ?? 45;
+        final offsetHours = _toInt(p['offsetHours'] ?? p['offset_hours'], 18);
+        final durationMinutes = _toInt(p['durationMinutes'] ?? p['duration_minutes'], 45);
         final ics = _buildIcs(
           summary: task.title,
           description: 'Mission: $goal — ${task.description}',
@@ -883,7 +1290,7 @@ Return STRICT JSON (no markdown fences):
         );
         return TaskArtifact(
           kind: 'reminder',
-          title: 'Calendar Reminder — ${task.title}',
+          title: 'Reminder — ${task.title}',
           content: {
             'eventTitle': 'AgentX: ${task.title}',
             'offsetHours': offsetHours,
@@ -894,48 +1301,54 @@ Return STRICT JSON (no markdown fences):
         );
 
       case 'generate_practice_quiz':
-        final qs = (p['questions'] as List<dynamic>?) ??
-            [
-              {
-                'id': 'q1',
-                'prompt': 'Why does AgentX include a Verify step after Execute?',
-                'options': [
-                  'To slow down the app',
-                  'To confirm real output before marking a task complete',
-                  'To skip logging',
-                  'To replace planning'
-                ],
-                'answerIndex': 1,
-                'explanation': 'Verification prevents false completion when tools fail.',
-              },
-              {
-                'id': 'q2',
-                'prompt': 'What happens when a task fails verification?',
-                'options': [
-                  'It is marked Completed',
-                  'It is deleted',
-                  'It enters recovery (Adapt & Retry)',
-                  'Nothing is logged'
-                ],
-                'answerIndex': 2,
-                'explanation': 'Controlled recovery logs the issue and offers retry or replanning.',
-              },
-            ];
+        final rawQs = (p['questions'] as List<dynamic>?) ?? const [];
+        final qs = rawQs.isNotEmpty
+            ? rawQs.map((raw) {
+                final m = Map<String, dynamic>.from(raw as Map);
+                final opts = (m['options'] as List<dynamic>? ?? ['Option A', 'Option B'])
+                    .map((o) => o.toString())
+                    .toList();
+                var idx = _toInt(m['answerIndex'] ?? m['answer_index'], 0);
+                if (idx < 0 || idx >= opts.length) idx = 0;
+                return {
+                  'id': (m['id'] ?? _uid('q')).toString(),
+                  'prompt': (m['prompt'] ?? m['question'] ?? 'Question').toString(),
+                  'options': opts,
+                  'answerIndex': idx,
+                  'explanation': (m['explanation'] ?? 'Review this concept in your notes.').toString(),
+                };
+              }).toList()
+            : [
+                {
+                  'id': 'q1',
+                  'prompt': 'Why does AgentX check results after running a step?',
+                  'options': [
+                    'To confirm the step actually worked',
+                    'To slow down the app',
+                    'To delete logs',
+                    'To skip planning'
+                  ],
+                  'answerIndex': 0,
+                  'explanation': 'Verification prevents false completion when something fails.',
+                },
+              ];
         return TaskArtifact(
           kind: 'quiz',
-          title: 'Verification Quiz — ${task.title}',
+          title: 'Practice Quiz',
           content: {'questions': qs},
         );
 
       default:
-        final sections = (p['sections'] as List<dynamic>?) ??
-            [
-              'All priority milestones checked and verified.',
-              'Supporting notes and reminders stored on device.',
-            ];
+        final rawSec = (p['sections'] as List<dynamic>?) ?? const [];
+        final sections = rawSec.isNotEmpty
+            ? rawSec.map((s) => s.toString()).toList()
+            : [
+                'Main goals reviewed and checked.',
+                'Notes and reminders saved on your phone.',
+              ];
         return TaskArtifact(
           kind: 'report',
-          title: 'Final Readiness Pack',
+          title: 'Readiness Summary',
           content: {'sections': sections},
         );
     }
@@ -946,15 +1359,15 @@ Return STRICT JSON (no markdown fences):
     TaskArtifact artifact,
   ) {
     final checks = <VerificationCheck>[
-      VerificationCheck(
-        name: 'Non-empty tool payload',
+      const VerificationCheck(
+        name: 'Step finished cleanly',
         passed: true,
-        detail: 'Tool `${task.toolName}` completed without errors.',
+        detail: 'No errors occurred during execution.',
       ),
       VerificationCheck(
-        name: 'Structured artifact stored',
+        name: 'Result saved on device',
         passed: true,
-        detail: 'Artifact type "${artifact.kind}" persisted locally.',
+        detail: 'Saved as ${artifact.kind} content.',
       ),
     ];
 
@@ -963,13 +1376,13 @@ Return STRICT JSON (no markdown fences):
         final blocks = artifact.content['blocks'] as List<dynamic>? ?? [];
         final mins = blocks.fold<int>(
           0,
-          (sum, b) => sum + ((b as Map)['min'] as int? ?? 60),
+          (sum, b) => sum + _toInt((b as Map)['min'], 60),
         );
         checks.add(
           VerificationCheck(
-            name: 'Valid time-block allocation',
-            passed: blocks.isNotEmpty && mins >= 60,
-            detail: '${blocks.length} blocks covering $mins minutes total.',
+            name: 'Valid time blocks',
+            passed: blocks.isNotEmpty && mins >= 30,
+            detail: '${blocks.length} slots totaling $mins minutes.',
           ),
         );
         break;
@@ -978,9 +1391,9 @@ Return STRICT JSON (no markdown fences):
         final valid = ics.contains('BEGIN:VCALENDAR') && ics.contains('BEGIN:VEVENT');
         checks.add(
           VerificationCheck(
-            name: 'Valid ICS calendar schema',
+            name: 'Calendar event ready',
             passed: valid,
-            detail: 'RFC-5545 VCALENDAR/VEVENT invite ready for Android Calendar.',
+            detail: 'Valid invite file generated for Android Calendar.',
           ),
         );
         break;
@@ -989,15 +1402,15 @@ Return STRICT JSON (no markdown fences):
         final valid = qs.isNotEmpty &&
             qs.every((raw) {
               final q = raw as Map;
-              final idx = q['answerIndex'] as int? ?? -1;
+              final idx = _toInt(q['answerIndex'], -1);
               final opts = q['options'] as List? ?? [];
               return idx >= 0 && idx < opts.length;
             });
         checks.add(
           VerificationCheck(
-            name: 'Quiz answer keys validated',
+            name: 'Quiz answers validated',
             passed: valid,
-            detail: '${qs.length} MCQs verified with valid answer indices.',
+            detail: '${qs.length} questions checked.',
           ),
         );
         break;
@@ -1005,9 +1418,9 @@ Return STRICT JSON (no markdown fences):
         final pts = artifact.content['points'] as List<dynamic>? ?? [];
         checks.add(
           VerificationCheck(
-            name: 'Revision takeaways verified',
+            name: 'Notes content present',
             passed: pts.isNotEmpty,
-            detail: '${pts.length} concise study bullets saved.',
+            detail: '${pts.length} key takeaways saved.',
           ),
         );
         break;
@@ -1015,9 +1428,9 @@ Return STRICT JSON (no markdown fences):
         final items = artifact.content['items'] as List<dynamic>? ?? [];
         checks.add(
           VerificationCheck(
-            name: 'Checklist items non-empty',
+            name: 'Checklist items ready',
             passed: items.isNotEmpty,
-            detail: '${items.length} actionable checklist items generated.',
+            detail: '${items.length} actionable items created.',
           ),
         );
         break;
@@ -1025,9 +1438,9 @@ Return STRICT JSON (no markdown fences):
         final sec = artifact.content['sections'] as List<dynamic>? ?? [];
         checks.add(
           VerificationCheck(
-            name: 'Readiness summary compiled',
+            name: 'Summary compiled',
             passed: sec.isNotEmpty,
-            detail: '${sec.length} completion checks ready to export.',
+            detail: '${sec.length} wrap-up points ready to share.',
           ),
         );
     }
@@ -1036,30 +1449,19 @@ Return STRICT JSON (no markdown fences):
 
   static String buildMarkdownReport(Mission mission) {
     final buf = StringBuffer()
-      ..writeln('# AgentX Mission Report: ${mission.title}')
+      ..writeln('# AgentX Report: ${mission.title}')
       ..writeln()
       ..writeln('- **Goal:** ${mission.goal}')
       ..writeln('- **Category:** ${mission.category}')
-      ..writeln('- **Planner:** ${mission.plannerMode}')
-      ..writeln(
-          '- **Progress:** ${mission.verifiedTasks}/${mission.totalTasks} verified (${mission.progressPercent}%)')
-      ..writeln('- **Adaptations:** ${mission.adaptationCount}')
+      ..writeln('- **Planner:** ${mission.plannerMode == "gemini" ? "Google Gemini" : "Offline Smart Planner"}')
+      ..writeln('- **Progress:** ${mission.verifiedTasks}/${mission.totalTasks} done (${mission.progressPercent}%)')
       ..writeln()
-      ..writeln('## Tasks');
+      ..writeln('## Steps');
 
     for (final t in mission.tasks) {
-      buf.writeln('- [${t.status.toUpperCase()}] #${t.order} (${t.dayLabel}) ${t.title} — `${t.toolName}`');
-      if (t.verification != null) {
-        buf.writeln('  - ${t.verification!.summary}');
-      }
+      buf.writeln('- [${t.status.toUpperCase()}] ${t.order}. ${t.title} (${t.dayLabel})');
     }
 
-    buf
-      ..writeln()
-      ..writeln('## Execution Log');
-    for (final l in mission.logs.take(15)) {
-      buf.writeln('- `${l.stage}` (${l.timestamp}) — ${l.message}');
-    }
     return buf.toString();
   }
 
@@ -1067,7 +1469,6 @@ Return STRICT JSON (no markdown fences):
     final mission = await createMission(
       goal: 'Prepare for a Python exam in 3 days',
       horizonDays: 3,
-      failOnTaskOrder: 4,
     );
     if (mission.tasks.length >= 2) {
       executeTask(mission, mission.tasks[0]);
