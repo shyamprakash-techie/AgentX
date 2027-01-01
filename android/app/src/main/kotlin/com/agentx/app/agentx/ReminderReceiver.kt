@@ -23,8 +23,9 @@ class ReminderReceiver : BroadcastReceiver() {
         val missionTitle = intent.getStringExtra("missionTitle") ?: "AgentX"
         val customTitle = intent.getStringExtra("notifTitle")?.trim().orEmpty()
         val customBody = intent.getStringExtra("notifBody")?.trim().orEmpty()
+        val isTest = intent.getBooleanExtra("isTest", false)
 
-        if (isTaskAlreadyCompletedOrDeleted(context, taskId)) {
+        if (!isTest && isTaskAlreadyCompletedOrDeleted(context, taskId)) {
             return
         }
 
@@ -64,11 +65,13 @@ class ReminderReceiver : BroadcastReceiver() {
         )
 
         val notification = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_agentx)
+            .setColor(0xFF4F9D7A.toInt())
             .setContentTitle(finalTitle)
             .setContentText(finalBody)
             .setStyle(NotificationCompat.BigTextStyle().bigText(finalBody))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
             .setContentIntent(contentPending)
             .build()

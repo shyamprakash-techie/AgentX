@@ -82,6 +82,39 @@ class MainActivity : FlutterActivity() {
                         }
                     }
 
+                    "shareBackupToDrive" -> {
+                        try {
+                            val data = call.argument<String>("data") ?: "{}"
+                            val backupDir = File(cacheDir, "backups")
+                            backupDir.mkdirs()
+                            val backupFile = File(backupDir, "agentx_backup.json")
+                            backupFile.writeText(data, Charsets.UTF_8)
+                            val uri = FileProvider.getUriForFile(
+                                this,
+                                "$packageName.fileprovider",
+                                backupFile
+                            )
+                            val driveIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/json"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                putExtra(Intent.EXTRA_SUBJECT, "AgentX Backup")
+                                putExtra(Intent.EXTRA_TITLE, "agentx_backup.json")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                setPackage("com.google.android.apps.docs")
+                            }
+                            if (driveIntent.resolveActivity(packageManager) != null) {
+                                startActivity(driveIntent)
+                                result.success("drive")
+                            } else {
+                                driveIntent.setPackage(null)
+                                startActivity(Intent.createChooser(driveIntent, "Save Backup to Cloud"))
+                                result.success("chooser")
+                            }
+                        } catch (e: Exception) {
+                            result.error("DRIVE_BACKUP_ERROR", e.message, null)
+                        }
+                    }
+
                     "pickAndLoadBackup" -> {
                         if (pendingRestoreResult != null) {
                             pendingRestoreResult?.error("CANCELLED", "Another picker is open", null)
@@ -222,17 +255,93 @@ class MainActivity : FlutterActivity() {
                                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                                 )
                                 val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-                                alarmManager.setAndAllowWhileIdle(
-                                    AlarmManager.RTC_WAKEUP,
-                                    triggerAtMs,
-                                    pending
-                                )
+                                try {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+                                        alarmManager.setAndAllowWhileIdle(
+                                            AlarmManager.RTC_WAKEUP,
+                                            triggerAtMs,
+                                            pending
+                                        )
+                                    } else {
+                                        alarmManager.setExactAndAllowWhileIdle(
+                                            AlarmManager.RTC_WAKEUP,
+                                            triggerAtMs,
+                                            pending
+                                        )
+                                    }
+                                } catch (_: SecurityException) {
+                                    alarmManager.setAndAllowWhileIdle(
+                                        AlarmManager.RTC_WAKEUP,
+                                        triggerAtMs,
+                                        pending
+                                    )
+                                }
                                 result.success(true)
                             } else {
                                 result.success(false)
                             }
                         } catch (e: Exception) {
                             result.error("ALARM_ERROR", e.message, null)
+                        }
+                    }
+
+                    "requestNotificationPermission" -> {
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    this,
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    result.success("granted")
+                                } else {
+                                    ActivityCompat.requestPermissions(
+                                        this,
+                                        arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                        4402
+                                    )
+                                    result.success("requested")
+                                }
+                            } else {
+                                result.success("granted")
+                            }
+                        } catch (e: Exception) {
+                            result.error("PERM_ERROR", e.message, null)
+                        }
+                    }
+
+                    "sendTestNotification" -> {
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    this,
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (!granted) {
+                                    ActivityCompat.requestPermissions(
+                                        this,
+                                        arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                        4402
+                                    )
+                                    result.success("permission_requested")
+                                    return@setMethodCallHandler
+                                }
+                            }
+                            val title = call.argument<String>("notifTitle") ?: "Scheduled Focus · AgentX"
+                            val body = call.argument<String>("notifBody")
+                                ?: "Notifications are active. Overdue task reminders will arrive here on time."
+                            val testIntent = Intent(this, ReminderReceiver::class.java).apply {
+                                putExtra("taskId", "agentx_test_notification")
+                                putExtra("taskTitle", "Test Reminder")
+                                putExtra("missionTitle", "AgentX")
+                                putExtra("notifTitle", title)
+                                putExtra("notifBody", body)
+                                putExtra("isTest", true)
+                            }
+                            sendBroadcast(testIntent)
+                            result.success("sent")
+                        } catch (e: Exception) {
+                            result.error("TEST_NOTIF_ERROR", e.message, null)
                         }
                     }
 

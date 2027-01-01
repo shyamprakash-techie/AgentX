@@ -3,27 +3,31 @@
 > **PLAN. EXECUTE. VERIFY. ADAPT.**
 > From AI-generated plans to verified task execution — right on your Android phone.
 
-## Download APK (v1.3.0)
+## Download APK (v1.3.1)
 
-Tap here to download **`AgentX.apk`** (`v1.3.0`, `versionCode 4`, Android 7.0+ / API 24–36) directly to your Android phone:
+Tap here to download **`AgentX.apk`** (`v1.3.1`, `versionCode 5`, Android 7.0+ / API 24–36) directly to your Android phone:
 
-- **[Download AgentX.apk (v1.3.0)](https://github.com/shyamprakash-techie/AgentX/raw/refs/heads/download/AgentX.apk)**
-- Release page: [AgentX v1.3.0](https://github.com/shyamprakash-techie/AgentX/releases/tag/v1.3.0)
+- **[Download AgentX.apk (v1.3.1)](https://github.com/shyamprakash-techie/AgentX/raw/refs/heads/download/AgentX.apk)**
+- Release page: [AgentX v1.3.1](https://github.com/shyamprakash-techie/AgentX/releases/tag/v1.3.1)
 
 > Tip: When installing a sideloaded college project build, allow *"Install unknown apps"* for your browser/Files app if prompted, and tap **Install anyway** if Google Play Protect asks.
 
-## What's New in v1.3.0
+## What's New in v1.3.1
 
-- **Swipe Gestures on Tasks:** Swipe **right** on any task to mark it completed (or pending), and swipe **left** to delete with confirmation and Undo
-- **Automated Voice Goal Creation:** Tap the mic button beside **New Goal** to speak your goal, timeline, daily time, level, and focus and automatically generate a plan, or tap the mic icon inside the **New Goal** text box
-- **Professional Task Reminder Notifications:** Set due times from any task's three-dots menu (`Due` / `Overdue` badges). Reminders use polished, calm, professional copy tailored via your API key (with personalized offline fallbacks), and automatically cancel when tasks are completed or deleted
-- **Adaptive Productivity Insights:** New card on the **Activity** tab tracking completion rate, peak focus window, strongest task type, and tailored coaching — fed into future typed and voice plans
-- **Richer New Goal Setup:** Collects timeline, daily time, current level, focus style, and optional notes or weak areas
-- **Dark & Light Theme Toggle:** Switch strictly between pure black OLED matte emerald (**Dark**) and clean **Light** mode in **Settings**
-- **Smooth Tab Swiping:** Swipe horizontally across **Missions**, **Execute**, **Activity**, and **Settings**
-- **Backup & Restore:** Manual **Save Backup** (`Downloads/AgentX/agentx_backup.json`), one-tap **Restore** picker, automatic daily backup with a **Daily auto-backup** toggle, and Android Auto Backup enabled (API key excluded from portable backups)
-- **Direct API Key Setup Link:** **Get your Gemini API key** link right below **Test Connection** inside the Settings API key dialog
-- **Fixes:** Preloaded *Python Exam Prep* mission stays permanently deleted after restart, and fixed Activity log card border painting when swiping across tabs
+- **Swipe Conflict Fixed in Execute:** Touching a task card now locks horizontal scrolling on the outer tab `PageView`, so swiping **right** reliably marks the task completed/pending and swiping **left** deletes it — swiping anywhere else smoothly switches tabs
+- **Full Voice Command Automation:** Mic button placed right beside **New Goal** (and accessible across every tab) executes spoken instructions automatically — create a new goal, add/complete/delete tasks, set reminders, switch Dark/Light mode, jump tabs, save local or Google Drive backups, export PDF reports, or open Help
+- **Notifications Upgraded & Fixed:** First-run **Enable Task Reminders?** dialog box asks for Android notification permission right after onboarding; crisp monochrome geometric X status icon (`ic_stat_agentx.xml`), matte emerald accent, exact-alarm scheduling with safe fallback, a **1-tap bell icon** on every task row, and a **Notifications** card in **Settings** with **Allow Alerts** and **Test Alert**
+- **AgentX Help Assistant:** Top-right **`?`** button on **Missions** plus **Help Assistant** row in **Settings** with quick-topic chips, live Q&A when an API key is configured, and full built-in offline answers
+- **Save to Google Drive Backup:** One-tap **Save to Google Drive** export in **Settings → Backup & Restore** (via `FileProvider`), keeping both local daily backup (`Downloads/AgentX/agentx_backup.json`) and Android Auto Backup enabled
+- **Clean Fresh Start:** Removed the preloaded *Python Exam Prep* demo mission on first launch, and changed **Reset Demo Mission** to **Clear All Missions** (cancels scheduled alerts and keeps your name/theme)
+
+## Core Features
+
+- **Dark & Light Theme Toggle:** Strictly **Dark** (pure black OLED + matte emerald) and **Light** mode in **Settings**
+- **Adaptive Productivity Insights:** Live completion rate, peak focus window, strongest task type, and coaching on **Activity** (also fed into future typed and voice plans)
+- **Professional Reminder Copy & Calendar Integration:** Calm, executive-assistant-style task alerts (plus **Add to calendar** and `Due` / `Overdue` badges)
+- **Richer New Goal Setup & A4 PDF Report Export:** Collects timeline, daily time, level, focus style, and notes; exports styled A4 PDF mission reports
+- **Direct API Key Setup Link:** **Get your Gemini API key** link directly below **Test Connection** inside Settings
 
 ## Build From Source
 

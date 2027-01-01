@@ -37,6 +37,17 @@ class PlatformBridge {
     }
   }
 
+  static Future<String?> shareBackupToDrive(String jsonData) async {
+    try {
+      return await _channel.invokeMethod<String>(
+        'shareBackupToDrive',
+        {'data': jsonData},
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<String?> pickAndLoadBackup() async {
     try {
       return await _channel.invokeMethod<String>('pickAndLoadBackup');
@@ -163,6 +174,33 @@ class PlatformBridge {
     try {
       await _channel.invokeMethod('cancelTaskNotification', {'taskId': taskId});
     } catch (_) {}
+  }
+
+  static Future<String?> requestNotificationPermission() async {
+    try {
+      return await _channel.invokeMethod<String>('requestNotificationPermission');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<String?> sendTestNotification({
+    String? notifTitle,
+    String? notifBody,
+  }) async {
+    try {
+      return await _channel.invokeMethod<String>(
+        'sendTestNotification',
+        {
+          if (notifTitle != null && notifTitle.trim().isNotEmpty)
+            'notifTitle': notifTitle.trim(),
+          if (notifBody != null && notifBody.trim().isNotEmpty)
+            'notifBody': notifBody.trim(),
+        },
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   static Future<String?> listenForSpeech({

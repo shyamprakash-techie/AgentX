@@ -72,6 +72,11 @@
             <data android:scheme="https" />
         </intent>
         <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="application/json" />
+        </intent>
+        <package android:name="com.google.android.apps.docs" />
+        <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
     </queries>

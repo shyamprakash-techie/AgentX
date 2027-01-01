@@ -118,6 +118,31 @@ class ProductivityInsights {
   });
 }
 
+class VoiceCommand {
+  /// create_mission | add_task | complete_task | uncomplete_task | delete_task
+  /// | set_reminder | switch_theme | navigate_tab | backup_local | backup_drive
+  /// | export_pdf | open_help
+  final String action;
+  final String query;
+  final String target; // dark/light or tab name
+  final int offsetMinutes;
+  final int horizonDays;
+  final int dailyMinutes;
+  final String skillLevel;
+  final String focusStyle;
+
+  const VoiceCommand({
+    required this.action,
+    this.query = '',
+    this.target = '',
+    this.offsetMinutes = 60,
+    this.horizonDays = 3,
+    this.dailyMinutes = 90,
+    this.skillLevel = 'Intermediate',
+    this.focusStyle = 'Hands-on Practice',
+  });
+}
+
 class _GeminiCallResult {
   final Map<String, dynamic>? plan;
   final String? modelUsed;
@@ -322,6 +347,121 @@ class AgentXEngine {
     return GeminiTestResult(ok: false, message: lastError);
   }
 
+  /// Answers user questions about AgentX features cleanly using the configured
+  /// API key when online, with complete built-in offline answers as fallback.
+  static Future<String> answerAppHelp({
+    required String question,
+    String userName = '',
+    String? geminiApiKey,
+  }) async {
+    final q = question.trim();
+    if (q.isEmpty) {
+      return 'Ask me anything about AgentX — swipe gestures, voice goals, reminders, backups, PDF reports, or API key setup.';
+    }
+    final offline = _offlineAppHelp(q);
+    final apiKey = (geminiApiKey ?? '').trim();
+    if (apiKey.isEmpty) return offline;
+
+    final nameLine = userName.trim().isEmpty ? '' : 'User name: ${userName.trim()}.';
+    final prompt = '''
+You are the built-in AgentX Help Assistant inside the AgentX Android app.
+$nameLine
+Answer the user's question in 2 to 4 concise, clear, friendly professional sentences.
+Only reference real features that exist in AgentX:
+- Missions tab: animated overall progress ring, personalized greeting, New Goal button (timeline, daily time, level, focus style, optional notes), and a standalone mic button next to New Goal to speak a goal and build a plan automatically.
+- Execute tab (3 sections: Checklist, Plan & Tools, Report):
+  * Swipe RIGHT on a task to mark it completed/pending.
+  * Swipe LEFT on a task (or long-press, or tap three dots -> Delete task) to delete with confirmation and Undo.
+  * Three-dots menu also has Open details, Set reminder (due time + tailored professional notifications that auto-cancel on completion/delete), and Add to calendar.
+  * Report section exports a styled A4 PDF report.
+- Activity tab: Productivity Insights card (completion rate, peak window, strongest task type, coaching tip fed into future plans) plus filterable activity log.
+- Settings tab: Dark / Light toggle (strictly two options), Backup & Restore (Save Backup to Downloads/AgentX/agentx_backup.json, Save to Google Drive export, Restore file picker, Daily auto-backup toggle, and Android Auto Backup), Your Name editor, Reset Demo warning dialog, and AI Key setup (with a "Get your Gemini API key" link right below Test Connection).
+- Horizontal swiping switches smoothly between Missions, Execute, Activity, and Settings tabs.
+- Do not mention underlying vendor/model names unless answering specifically where to obtain an API key (Settings -> Add AI Key -> Get your Gemini API key).
+
+Question: "$q"
+''';
+
+    final discovered = await _discoverModels(apiKey);
+    final candidates = <String>[
+      ..._preferredModels,
+      ...discovered.where((m) => !_preferredModels.contains(m)).take(2),
+    ];
+
+    for (final model in candidates) {
+      HttpClient? client;
+      try {
+        client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+        final uri = Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
+        );
+        final req = await client.postUrl(uri);
+        req.headers.contentType = ContentType.json;
+        req.headers.set('x-goog-api-key', apiKey);
+        req.write(jsonEncode({
+          'contents': [
+            {
+              'parts': [
+                {'text': prompt}
+              ]
+            }
+          ],
+          'generationConfig': {
+            'temperature': 0.35,
+            'maxOutputTokens': 220,
+          },
+        }));
+        final resp = await req.close().timeout(const Duration(seconds: 9));
+        if (resp.statusCode == 401 || resp.statusCode == 403) return offline;
+        if (resp.statusCode != 200) continue;
+        final bodyStr = await resp.transform(utf8.decoder).join();
+        final decoded = jsonDecode(bodyStr) as Map<String, dynamic>;
+        final candidatesJson = decoded['candidates'] as List<dynamic>? ?? [];
+        if (candidatesJson.isEmpty) continue;
+        final parts = ((candidatesJson.first as Map)['content'] as Map?)?['parts']
+                as List<dynamic>? ??
+            [];
+        if (parts.isEmpty) continue;
+        final text = (parts.first as Map)['text']?.toString().trim() ?? '';
+        if (text.isNotEmpty) return text;
+      } catch (_) {
+        // Fall back smoothly to offline help
+      } finally {
+        client?.close(force: true);
+      }
+    }
+    return offline;
+  }
+
+  static String _offlineAppHelp(String question) {
+    final l = question.toLowerCase();
+    if (l.contains('swipe') || l.contains('gesture') || l.contains('delete') || l.contains('complete')) {
+      return 'In the Execute checklist, swipe RIGHT on any task to mark it completed (or pending), and swipe LEFT to delete it with a confirmation dialog and Undo. You can also swipe horizontally between the Missions, Execute, Activity, and Settings tabs.';
+    }
+    if (l.contains('voice') || l.contains('mic') || l.contains('speak')) {
+      return 'Tap the mic button next to New Goal on the Missions tab to speak your goal, timeline, daily time, level, and focus — AgentX automatically parses it and builds your plan. You can also tap the mic icon inside the New Goal text box to fill details before submitting.';
+    }
+    if (l.contains('drive') || l.contains('backup') || l.contains('restore') || l.contains('cloud')) {
+      return 'Go to Settings → Backup & Restore. You have both local and cloud options: Save Backup writes Downloads/AgentX/agentx_backup.json (with an optional Daily auto-backup toggle), Android Auto Backup saves app state to your Google account, and Save to Google Drive exports agentx_backup.json directly to Drive. Tap Restore anytime to load a saved backup file.';
+    }
+    if (l.contains('remind') || l.contains('notif') || l.contains('alarm') || l.contains('calendar') || l.contains('due')) {
+      return 'Open any task\'s three-dots menu and tap Set reminder to choose a deadline. AgentX sends a tailored, professional notification if the task is still pending when time is up, and cancels it automatically when completed or deleted. Tap Add to calendar in the same menu to create a calendar event.';
+    }
+    if (l.contains('api') || l.contains('key') || l.contains('setup') || l.contains('connect')) {
+      return 'Open Settings → Add AI Key (or tap the AI Setup pill on Missions). Tap "Get your Gemini API key" directly below Test Connection to open Google AI Studio, create a key, paste it back into AgentX, and tap Test Connection.';
+    }
+    if (l.contains('pdf') || l.contains('report') || l.contains('export') || l.contains('share')) {
+      return 'Inside any mission on the Execute tab, switch to the Report section and tap Export PDF Report to generate and share a formatted A4 PDF summary of your progress, tasks, and recent activity.';
+    }
+    if (l.contains('theme') || l.contains('dark') || l.contains('light') || l.contains('color')) {
+      return 'Open Settings → Appearance to switch between Dark (pure black OLED with matte emerald accents) and Light mode instantly.';
+    }
+    if (l.contains('insight') || l.contains('analytic') || l.contains('pattern') || l.contains('habit')) {
+      return 'Open the Activity tab to view your Productivity Insights card — it tracks your completion rate, peak focus window, strongest task type, and tailored advice. AgentX also uses those patterns when building future plans.';
+    }
+    return 'AgentX helps you plan, execute, verify, and adapt goals. Try asking about: swipe gestures, voice goals, Google Drive backup, task reminders, Productivity Insights, PDF reports, Dark/Light mode, or API key setup.';
+  }
+
   /// Generates polished, professional reminder notification copy using the
   /// configured API key when available, with refined offline fallbacks.
   static Future<({String title, String body})> generateCustomReminderCopy({
@@ -522,6 +662,267 @@ Never mention any AI model or vendor name.
       focusStyle: focus,
     );
   }
+
+  /// Interprets any spoken instruction into a structured AgentX command.
+  /// Checks fast deterministic rules first, optionally refines with the
+  /// configured API key for ambiguous instructions, and defaults to creating a goal.
+  static Future<VoiceCommand> interpretVoiceCommand(
+    String spoken, {
+    String? geminiApiKey,
+    List<String> activeTaskTitles = const [],
+  }) async {
+    final text = spoken.trim();
+    final local = _parseLocalVoiceCommand(text);
+    // High-confidence direct commands execute instantly without waiting for network
+    if (local.action != 'create_mission') return local;
+
+    final apiKey = (geminiApiKey ?? '').trim();
+    if (apiKey.isEmpty) return local;
+
+    final taskList = activeTaskTitles.isEmpty
+        ? 'none'
+        : activeTaskTitles
+            .asMap()
+            .entries
+            .map((e) => '${e.key + 1}. ${e.value}')
+            .join('; ');
+
+    final prompt = '''
+Classify the user's spoken instruction for the AgentX Android app into ONE JSON object.
+Allowed "action" values:
+- "create_mission" (user wants a new goal/plan/schedule)
+- "add_task" (user wants to add one task to current mission)
+- "complete_task" (user wants to mark/tick a task done)
+- "uncomplete_task" (user wants to reopen/undo a completed task)
+- "delete_task" (user wants to remove/delete a task)
+- "set_reminder" (user wants to be reminded about a task in X minutes/hours)
+- "switch_theme" (target: "dark" or "light")
+- "navigate_tab" (target: "missions", "execute", "activity", or "settings")
+- "backup_local"
+- "backup_drive"
+- "export_pdf"
+- "open_help"
+
+Active mission tasks: $taskList
+Spoken instruction: "$text"
+
+Return ONLY strict JSON:
+{"action":"...","query":"<task title, goal text, or empty>","target":"<dark|light|missions|execute|activity|settings or empty>","offsetMinutes":60}
+''';
+
+    final discovered = await _discoverModels(apiKey);
+    final candidates = <String>[
+      ..._preferredModels,
+      ...discovered.where((m) => !_preferredModels.contains(m)).take(2),
+    ];
+
+    for (final model in candidates) {
+      HttpClient? client;
+      try {
+        client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+        final uri = Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
+        );
+        final req = await client.postUrl(uri);
+        req.headers.contentType = ContentType.json;
+        req.headers.set('x-goog-api-key', apiKey);
+        req.write(jsonEncode({
+          'contents': [
+            {
+              'parts': [
+                {'text': prompt}
+              ]
+            }
+          ],
+          'generationConfig': {
+            'temperature': 0.1,
+            'maxOutputTokens': 120,
+            'responseMimeType': 'application/json',
+          },
+        }));
+        final resp = await req.close().timeout(const Duration(seconds: 6));
+        if (resp.statusCode != 200) continue;
+        final bodyStr = await resp.transform(utf8.decoder).join();
+        final decoded = jsonDecode(bodyStr) as Map<String, dynamic>;
+        final cands = decoded['candidates'] as List<dynamic>? ?? [];
+        if (cands.isEmpty) continue;
+        final parts = ((cands.first as Map)['content'] as Map?)?['parts']
+                as List<dynamic>? ??
+            [];
+        if (parts.isEmpty) continue;
+        final rawText = (parts.first as Map)['text']?.toString() ?? '';
+        final cleaned = rawText
+            .replaceAll(RegExp(r'^```json\s*|\s*```$'), '')
+            .trim();
+        final parsed = jsonDecode(cleaned) as Map<String, dynamic>;
+        final action = (parsed['action']?.toString() ?? 'create_mission').trim();
+        const allowed = {
+          'create_mission',
+          'add_task',
+          'complete_task',
+          'uncomplete_task',
+          'delete_task',
+          'set_reminder',
+          'switch_theme',
+          'navigate_tab',
+          'backup_local',
+          'backup_drive',
+          'export_pdf',
+          'open_help',
+        };
+        if (!allowed.contains(action)) continue;
+        final query = (parsed['query']?.toString() ?? '').trim();
+        final target = (parsed['target']?.toString() ?? '').trim().toLowerCase();
+        final offsetMin = _toInt(parsed['offsetMinutes'], 60).clamp(5, 10080);
+        if (action == 'create_mission') {
+          final goalSpec = parseVoiceGoal(query.isNotEmpty ? query : text);
+          return VoiceCommand(
+            action: 'create_mission',
+            query: goalSpec.goal,
+            horizonDays: goalSpec.horizonDays,
+            dailyMinutes: goalSpec.dailyMinutes,
+            skillLevel: goalSpec.skillLevel,
+            focusStyle: goalSpec.focusStyle,
+          );
+        }
+        return VoiceCommand(
+          action: action,
+          query: query,
+          target: target,
+          offsetMinutes: offsetMin,
+        );
+      } catch (_) {
+        // Fall through to local goal parse
+      } finally {
+        client?.close(force: true);
+      }
+    }
+    return local;
+  }
+
+  static VoiceCommand _parseLocalVoiceCommand(String text) {
+    final lower = text.toLowerCase().trim();
+
+    // Theme switches
+    if (lower.contains('light mode') || lower.contains('light theme') || lower == 'go light') {
+      return const VoiceCommand(action: 'switch_theme', target: 'light');
+    }
+    if (lower.contains('dark mode') || lower.contains('dark theme') || lower == 'go dark') {
+      return const VoiceCommand(action: 'switch_theme', target: 'dark');
+    }
+
+    // Backups & export
+    if ((lower.contains('drive') || lower.contains('cloud')) &&
+        (lower.contains('backup') || lower.contains('back up') || lower.contains('save'))) {
+      return const VoiceCommand(action: 'backup_drive');
+    }
+    if (lower.contains('backup') || lower.contains('back up')) {
+      return const VoiceCommand(action: 'backup_local');
+    }
+    if (lower.contains('pdf') || lower.contains('export report') || lower.contains('share report')) {
+      return const VoiceCommand(action: 'export_pdf');
+    }
+
+    // Help assistant
+    if (lower.contains('open help') ||
+        lower.contains('help me') ||
+        lower == 'help' ||
+        lower.contains('how to use') ||
+        lower.contains('help assistant')) {
+      return const VoiceCommand(action: 'open_help');
+    }
+
+    // Navigation
+    if (RegExp(r'\b(open|go to|show|switch to)\s+(the\s+)?settings\b').hasMatch(lower)) {
+      return const VoiceCommand(action: 'navigate_tab', target: 'settings');
+    }
+    if (RegExp(r'\b(open|go to|show|switch to)\s+(the\s+)?(activity|logs?|insights?)\b').hasMatch(lower)) {
+      return const VoiceCommand(action: 'navigate_tab', target: 'activity');
+    }
+    if (RegExp(r'\b(open|go to|show|switch to)\s+(the\s+)?(execute|checklist|tasks?)\b').hasMatch(lower)) {
+      return const VoiceCommand(action: 'navigate_tab', target: 'execute');
+    }
+    if (RegExp(r'\b(open|go to|show|switch to)\s+(the\s+)?(missions?|home)\b').hasMatch(lower)) {
+      return const VoiceCommand(action: 'navigate_tab', target: 'missions');
+    }
+
+    // Reminders
+    if (lower.startsWith('remind me') || lower.contains('set reminder') || lower.contains('set a reminder')) {
+      int offsetMin = 60;
+      final minMatch = RegExp(r'\bin\s+(\d+)\s*(min|mins|minute|minutes)\b').firstMatch(lower);
+      final hrMatch = RegExp(r'\bin\s+(\d+(?:\.\d+)?)\s*(hr|hrs|hour|hours)\b').firstMatch(lower);
+      if (minMatch != null) {
+        offsetMin = (int.tryParse(minMatch.group(1)!) ?? 60).clamp(5, 10080);
+      } else if (hrMatch != null) {
+        offsetMin = ((double.tryParse(hrMatch.group(1)!) ?? 1) * 60).round().clamp(5, 10080);
+      } else if (lower.contains('tomorrow')) {
+        offsetMin = 24 * 60;
+      }
+      var query = text
+          .replaceFirst(RegExp(r'^(remind me( about| to)?|set( a)? reminder( for| about)?)\s*', caseSensitive: false), '')
+          .replaceAll(RegExp(r'\bin\s+\d+(?:\.\d+)?\s*(min|mins|minute|minutes|hr|hrs|hour|hours)\b', caseSensitive: false), '')
+          .replaceAll(RegExp(r'\btomorrow\b', caseSensitive: false), '')
+          .trim();
+      return VoiceCommand(
+        action: 'set_reminder',
+        query: query,
+        offsetMinutes: offsetMin,
+      );
+    }
+
+    // Add task to current mission
+    final addTaskMatch = RegExp(r'^(?:add|create|new)\s+(?:a\s+)?task\s+(?:to\s+)?(.+)$', caseSensitive: false).firstMatch(text);
+    if (addTaskMatch != null) {
+      return VoiceCommand(
+        action: 'add_task',
+        query: addTaskMatch.group(1)!.trim(),
+      );
+    }
+
+    // Delete task
+    final deleteMatch = RegExp(r'^(?:delete|remove)\s+(?:the\s+)?(?:task\s+)?(.+)$', caseSensitive: false).firstMatch(text);
+    if (deleteMatch != null && !lower.contains('mission')) {
+      return VoiceCommand(
+        action: 'delete_task',
+        query: deleteMatch.group(1)!.trim(),
+      );
+    }
+
+    // Uncomplete / reopen task
+    final reopenMatch = RegExp(r'^(?:reopen|uncheck|undo|mark\s+pending)\s+(?:the\s+)?(?:task\s+)?(.+)$', caseSensitive: false).firstMatch(text);
+    if (reopenMatch != null) {
+      return VoiceCommand(
+        action: 'uncomplete_task',
+        query: reopenMatch.group(1)!.trim(),
+      );
+    }
+
+    // Complete task
+    final completeMatch = RegExp(
+      r'^(?:mark|complete|finish|check\s+off|done\s+with)\s+(?:the\s+)?(?:task\s+)?(.+?)(?:\s+(?:as\s+)?(?:done|completed|complete|finished))?$',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (completeMatch != null &&
+        !lower.startsWith('mark pending') &&
+        !lower.contains('goal') &&
+        !lower.contains('plan')) {
+      return VoiceCommand(
+        action: 'complete_task',
+        query: completeMatch.group(1)!.trim(),
+      );
+    }
+
+    final goalSpec = parseVoiceGoal(text);
+    return VoiceCommand(
+      action: 'create_mission',
+      query: goalSpec.goal,
+      horizonDays: goalSpec.horizonDays,
+      dailyMinutes: goalSpec.dailyMinutes,
+      skillLevel: goalSpec.skillLevel,
+      focusStyle: goalSpec.focusStyle,
+    );
+  }
+
 
   /// Analyzes local mission history to surface daily productivity patterns
   /// and feed personalized context into future AI-generated plans.

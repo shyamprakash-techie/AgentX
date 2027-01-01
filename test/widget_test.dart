@@ -9,9 +9,11 @@ void main() {
 
   const channel = MethodChannel('agentx/platform');
   String? savedJson;
+  bool permRequested = false;
 
   setUp(() {
     savedJson = null;
+    permRequested = false;
     agentXDarkMode.value = true;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
@@ -22,9 +24,15 @@ void main() {
         return true;
       }
       if (call.method == 'saveBackup') return 'Downloads/AgentX/agentx_backup.json';
+      if (call.method == 'shareBackupToDrive') return 'drive';
       if (call.method == 'sharePdfReport') return 'AgentX_Report.pdf';
       if (call.method == 'scheduleTaskNotification') return true;
       if (call.method == 'cancelTaskNotification') return true;
+      if (call.method == 'requestNotificationPermission') {
+        permRequested = true;
+        return 'granted';
+      }
+      if (call.method == 'sendTestNotification') return 'sent';
       if (call.method == 'listenForSpeech') {
         return 'Prepare for DBMS exam in 5 days 2 hours daily beginner';
       }
@@ -37,7 +45,7 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
-  testWidgets('Onboarding, insights, reminders, Dark/Light, backup & API key link', (tester) async {
+  testWidgets('Fresh start, notification dialog, voice, swipes, help, Drive & settings', (tester) async {
     await tester.pumpWidget(const AgentXApp());
     await tester.pumpAndSettle();
 
@@ -48,14 +56,36 @@ void main() {
     await tester.tap(find.text('Get Started'));
     await tester.pumpAndSettle();
 
+    // First-run notification permission dialog box
+    expect(find.text('Enable Task Reminders?'), findsOneWidget);
+    await tester.tap(find.text('Allow Notifications'));
+    await tester.pumpAndSettle();
+    expect(permRequested, isTrue);
+
+    // Completely clean start — NO preloaded Python Exam Prep demo mission
     expect(find.text('Hey Shyam'), findsOneWidget);
     expect(find.text('These are your missions'), findsOneWidget);
+    expect(find.text('Python Exam Prep'), findsNothing);
+    expect(find.text('No missions yet'), findsOneWidget);
 
-    // Automated Voice Goal capture button creates mission directly
-    await tester.tap(find.byTooltip('Speak a goal'));
+    // Top-right Help Assistant button opens interactive Q&A sheet
+    await tester.tap(find.byTooltip('App help assistant'));
+    await tester.pumpAndSettle();
+    expect(find.text('AgentX Help Assistant'), findsOneWidget);
+    await tester.tap(find.text('Swipe gestures'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('swipe RIGHT on any task'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+
+    // Automated Voice Command button creates mission directly when given a goal
+    await tester.tap(find.byTooltip('Voice command'));
     await tester.pumpAndSettle();
     expect(find.text('Execute'), findsOneWidget);
     expect(find.text('PENDING (5)'), findsOneWidget);
+
+    // Visible bell icon button on task row opens reminder sheet
+    expect(find.byTooltip('Set reminder').first, findsOneWidget);
 
     // Swipe right on first task marks it completed
     await tester.drag(find.byType(Dismissible).first, const Offset(420, 0));
@@ -76,13 +106,6 @@ void main() {
     await tester.drag(find.byKey(const ValueKey('exec-checklist')), const Offset(0, 400));
     await tester.pumpAndSettle();
 
-    // Three-dots menu exposes Set reminder
-    await tester.tap(find.byIcon(Icons.more_vert_rounded).first);
-    await tester.pumpAndSettle();
-    expect(find.text('Set reminder'), findsOneWidget);
-    await tester.tapAt(const Offset(10, 10));
-    await tester.pumpAndSettle();
-
     // Activity tab renders Productivity Insights without border paint errors
     await tester.tap(find.text('Activity'));
     await tester.pumpAndSettle();
@@ -100,6 +123,7 @@ void main() {
     expect(find.text('Daily auto-backup'), findsOneWidget);
     expect(find.text('Save Backup'), findsOneWidget);
     expect(find.text('Restore'), findsOneWidget);
+    expect(find.text('Save to Google Drive'), findsOneWidget);
 
     // Toggle to Light mode and back
     await tester.tap(find.text('Light'));
@@ -110,7 +134,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(agentXDarkMode.value, isTrue);
 
-    // Scroll Settings so Add AI Key is centered in the viewport, then open AI Key dialog
+    // Notifications card with Test Alert
+    await tester.scrollUntilVisible(
+      find.text('Notifications'),
+      250,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('Allow Alerts'), findsOneWidget);
+    expect(find.text('Test Alert'), findsOneWidget);
+
+    // Scroll Settings so Add AI Key is centered in viewport, then open AI Key dialog
     await tester.scrollUntilVisible(
       find.text('Add AI Key'),
       250,
@@ -126,35 +159,11 @@ void main() {
     expect(find.text('Get your Gemini API key'), findsOneWidget);
   });
 
-  testWidgets('Deleted preloaded Python Exam Prep stays deleted after restart', (tester) async {
-    await tester.pumpWidget(const AgentXApp());
-    await tester.pumpAndSettle();
-
-    await tester.enterText(find.byType(TextField), 'Shyam');
-    await tester.pump();
-    await tester.tap(find.text('Get Started'));
-    await tester.pumpAndSettle();
-    expect(find.text('Python Exam Prep'), findsOneWidget);
-
-    await tester.tap(find.text('Execute'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Delete Mission'));
-    await tester.pumpAndSettle();
-
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump();
-    await tester.pumpWidget(const AgentXApp());
-    await tester.pumpAndSettle();
-
-    expect(find.text('Python Exam Prep'), findsNothing);
-    expect(find.text('No missions yet'), findsOneWidget);
-  });
-
-  test('Professional reminder copy and voice goal parser', () async {
+  test('Professional reminder copy, voice goal parser & command router', () async {
     final copy = await AgentXEngine.generateCustomReminderCopy(
       userName: 'Shyam',
-      missionTitle: 'Python Exam Prep',
-      taskTitle: 'Solve recursion quiz',
+      missionTitle: 'DBMS Prep',
+      taskTitle: 'Solve normalization quiz',
     );
     expect(copy.title, isNotEmpty);
     expect(copy.body, contains('Shyam'));
@@ -167,5 +176,12 @@ void main() {
     expect(parsed.dailyMinutes, 120);
     expect(parsed.skillLevel, 'Beginner');
     expect(parsed.focusStyle, 'Exam Prep');
+
+    expect((await AgentXEngine.interpretVoiceCommand('Switch to light mode')).action, 'switch_theme');
+    expect((await AgentXEngine.interpretVoiceCommand('Add task revise SQL joins')).action, 'add_task');
+    expect((await AgentXEngine.interpretVoiceCommand('Mark task 1 done')).action, 'complete_task');
+    expect((await AgentXEngine.interpretVoiceCommand('Save backup to Google Drive')).action, 'backup_drive');
+    expect((await AgentXEngine.interpretVoiceCommand('Remind me about quiz in 2 hours')).offsetMinutes, 120);
+    expect((await AgentXEngine.interpretVoiceCommand('Open help')).action, 'open_help');
   });
 }

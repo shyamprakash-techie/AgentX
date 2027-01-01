@@ -34,7 +34,10 @@ class _HomeShellState extends State<HomeShell> {
   String _geminiModel = '';
   String _userName = '';
   bool _hasSeededDemo = false;
+  bool _askedNotifPermission = false;
   final PageController _pageCtrl = PageController(initialPage: 0);
+  final ValueNotifier<bool> _lockPageSwipe = ValueNotifier<bool>(false);
+  int _taskPointers = 0;
   final TextEditingController _nameCtrl = TextEditingController();
   final Map<String, bool> _checklistState = {};
   final Map<String, int> _quizAnswers = {};
@@ -94,6 +97,7 @@ class _HomeShellState extends State<HomeShell> {
         _lastBackupDate = decoded['lastBackupDate'] as String? ?? '';
         _lastBackupLabel = decoded['lastBackupLabel'] as String? ?? '';
         _hasSeededDemo = decoded['hasSeededDemo'] as bool? ?? true;
+        _askedNotifPermission = decoded['askedNotifPermission'] as bool? ?? false;
         (decoded['checklistState'] as Map? ?? {}).forEach((k, v) {
           _checklistState[k.toString()] = v == true;
         });
@@ -108,15 +112,9 @@ class _HomeShellState extends State<HomeShell> {
 
     agentXDarkMode.value = _isDarkTheme;
 
-    if (!_hasSeededDemo && _missions.isEmpty) {
-      final seeded = await AgentXEngine.seedDemoMission();
-      _missions = [seeded];
-      _selectedMissionId = seeded.id;
+    if (!_hasSeededDemo) {
       _hasSeededDemo = true;
-      await _persist();
-    } else if (_missions.isNotEmpty && !_hasSeededDemo) {
-      _hasSeededDemo = true;
-      await _persist();
+      await _persist(skipAutoBackup: true);
     }
 
     if (mounted) {
@@ -129,6 +127,7 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   void dispose() {
+    _lockPageSwipe.dispose();
     _pageCtrl.dispose();
     _nameCtrl.dispose();
     super.dispose();
@@ -168,6 +167,240 @@ class _HomeShellState extends State<HomeShell> {
         if (!silent) _toast('Could not save backup file.');
       }
     }
+  }
+
+  Future<void> _saveBackupToDrive() async {
+    final res = await PlatformBridge.shareBackupToDrive(_buildBackupJson());
+    if (!mounted) return;
+    if (res == 'drive') {
+      _toast('Opening Google Drive to save your backup...');
+    } else if (res == 'chooser') {
+      _toast('Choose Google Drive or cloud storage to save your backup.');
+    } else {
+      _toast('Could not launch Google Drive export.');
+    }
+  }
+
+  Future<void> _openHelpAssistantSheet() async {
+    final qCtrl = TextEditingController();
+    final messages = <({bool isUser, String text})>[
+      (
+        isUser: false,
+        text:
+            'Hi${_userName.isNotEmpty ? ' $_userName' : ''}! Ask me anything about AgentX — swipe gestures, voice goals, reminders, Google Drive backup, PDF reports, or API key setup.',
+      ),
+    ];
+    bool answering = false;
+    const quickTopics = [
+      'Swipe gestures',
+      'Voice goals',
+      'Google Drive backup',
+      'Reminders',
+      'API key setup',
+      'PDF report',
+    ];
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          Future<void> askQuestion(String raw) async {
+            final q = raw.trim();
+            if (q.isEmpty || answering) return;
+            qCtrl.clear();
+            setSheetState(() {
+              messages.add((isUser: true, text: q));
+              answering = true;
+            });
+            final reply = await AgentXEngine.answerAppHelp(
+              question: q,
+              userName: _userName,
+              geminiApiKey: _geminiKey,
+            );
+            if (!ctx.mounted) return;
+            setSheetState(() {
+              messages.add((isUser: false, text: reply));
+              answering = false;
+            });
+          }
+
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              14,
+              18,
+              MediaQuery.of(ctx).viewInsets.bottom + 20,
+            ),
+            child: SizedBox(
+              height: MediaQuery.of(ctx).size.height * 0.62,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: AgentXColors.border,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.support_agent_rounded,
+                        color: AgentXColors.cyan,
+                        size: 22,
+                      ),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'AgentX Help Assistant',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Close',
+                        icon: Icon(
+                          Icons.close_rounded,
+                          color: AgentXColors.textMuted,
+                        ),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 34,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      children: quickTopics.map((topic) {
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ActionChip(
+                            backgroundColor: AgentXColors.elevated,
+                            side: BorderSide(color: AgentXColors.borderSoft),
+                            label: Text(
+                              topic,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: AgentXColors.textPrimary,
+                              ),
+                            ),
+                            onPressed: () => askQuestion(topic),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: messages.length + (answering ? 1 : 0),
+                      itemBuilder: (_, idx) {
+                        if (idx == messages.length) {
+                          return Align(
+                            alignment: Alignment.centerLeft,
+                            child: Container(
+                              margin: const EdgeInsets.only(bottom: 10),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 12,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AgentXColors.elevated,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: AgentXColors.borderSoft,
+                                ),
+                              ),
+                              child: AgentXPulseDots(
+                                size: 5,
+                                color: AgentXColors.cyan,
+                              ),
+                            ),
+                          );
+                        }
+                        final msg = messages[idx];
+                        return Align(
+                          alignment: msg.isUser
+                              ? Alignment.centerRight
+                              : Alignment.centerLeft,
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            constraints: BoxConstraints(
+                              maxWidth: MediaQuery.of(ctx).size.width * 0.78,
+                            ),
+                            decoration: BoxDecoration(
+                              color: msg.isUser
+                                  ? AgentXColors.cyan.withValues(alpha: 0.18)
+                                  : AgentXColors.elevated,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: msg.isUser
+                                    ? AgentXColors.cyan.withValues(alpha: 0.45)
+                                    : AgentXColors.borderSoft,
+                              ),
+                            ),
+                            child: Text(
+                              msg.text,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: AgentXColors.textPrimary,
+                                height: 1.4,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: qCtrl,
+                          textInputAction: TextInputAction.send,
+                          onSubmitted: askQuestion,
+                          decoration: const InputDecoration(
+                            hintText: 'Ask how to use any feature...',
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton.filled(
+                        style: IconButton.styleFrom(
+                          backgroundColor: AgentXColors.cyan,
+                          foregroundColor: AgentXColors.onAccent,
+                        ),
+                        tooltip: 'Send question',
+                        icon: const Icon(Icons.send_rounded, size: 18),
+                        onPressed:
+                            answering ? null : () => askQuestion(qCtrl.text),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    qCtrl.dispose();
   }
 
   Future<void> _restoreFromBackup() async {
@@ -236,6 +469,7 @@ class _HomeShellState extends State<HomeShell> {
       'lastBackupDate': _lastBackupDate,
       'lastBackupLabel': _lastBackupLabel,
       'hasSeededDemo': _hasSeededDemo,
+      'askedNotifPermission': _askedNotifPermission,
       'checklistState': _checklistState,
       'quizAnswers': _quizAnswers,
     });
@@ -248,11 +482,99 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
+  Future<void> _maybePromptNotificationPermission() async {
+    if (_askedNotifPermission || !mounted) return;
+    _askedNotifPermission = true;
+    await _persist(skipAutoBackup: true);
+    if (!mounted) return;
+    final allow = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(
+              Icons.notifications_active_rounded,
+              color: AgentXColors.cyan,
+              size: 22,
+            ),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'Enable Task Reminders?',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          'Allow AgentX to send timely, professional mobile notifications when scheduled tasks reach their due time so nothing slips past you.',
+          style: TextStyle(
+            fontSize: 13.5,
+            color: AgentXColors.textSecondary,
+            height: 1.4,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AgentXColors.cyan,
+              foregroundColor: AgentXColors.onAccent,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Allow Notifications',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (allow == true) {
+      final res = await PlatformBridge.requestNotificationPermission();
+      if (mounted) {
+        _toast(
+          res == 'granted'
+              ? 'Task reminders enabled.'
+              : 'Confirm the system prompt to enable notifications.',
+        );
+      }
+    }
+  }
+
+  Future<void> _sendTestNotification() async {
+    final copy = await AgentXEngine.generateCustomReminderCopy(
+      userName: _userName,
+      missionTitle: _activeMission?.title ?? 'AgentX',
+      taskTitle: 'Reminder check',
+      geminiApiKey: _geminiKey,
+    );
+    final res = await PlatformBridge.sendTestNotification(
+      notifTitle: copy.title,
+      notifBody: copy.body,
+    );
+    if (!mounted) return;
+    if (res == 'permission_requested') {
+      _toast('Allow the notification permission prompt, then tap Test Alert again.');
+    } else if (res == 'sent') {
+      _toast('Test notification sent to your phone.');
+    } else {
+      _toast('Could not send test notification.');
+    }
+  }
+
   Future<void> _saveUserName(String raw) async {
     final cleaned = raw.trim();
     if (cleaned.isEmpty) return;
+    final wasFirstRun = _userName.isEmpty;
     setState(() => _userName = cleaned);
     await _persist();
+    if (wasFirstRun && mounted) {
+      await _maybePromptNotificationPermission();
+    }
   }
 
   Future<void> _openEditNameDialog() async {
@@ -510,49 +832,229 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  Future<void> _createMissionByVoice() async {
+  AgentTask? _matchTaskByQuery(Mission mission, String rawQuery) {
+    if (mission.tasks.isEmpty) return null;
+    final q = rawQuery.toLowerCase().trim();
+    if (q.isEmpty) return null;
+
+    // Numeric / ordinal match (e.g. "first", "2", "task 3")
+    final ordinals = {
+      'first': 1,
+      '1st': 1,
+      'one': 1,
+      'second': 2,
+      '2nd': 2,
+      'two': 2,
+      'third': 3,
+      '3rd': 3,
+      'three': 3,
+      'fourth': 4,
+      '4th': 4,
+      'four': 4,
+      'fifth': 5,
+      '5th': 5,
+      'five': 5,
+      'sixth': 6,
+      '6th': 6,
+      'six': 6,
+    };
+    final numMatch = RegExp(r'\b(\d{1,2})\b').firstMatch(q);
+    if (numMatch != null) {
+      final idx = int.tryParse(numMatch.group(1)!);
+      if (idx != null && idx >= 1 && idx <= mission.tasks.length) {
+        return mission.tasks[idx - 1];
+      }
+    }
+    for (final entry in ordinals.entries) {
+      if (RegExp('\\b${entry.key}\\b').hasMatch(q) &&
+          entry.value <= mission.tasks.length) {
+        return mission.tasks[entry.value - 1];
+      }
+    }
+
+    // Direct substring match
+    for (final t in mission.tasks) {
+      if (t.title.toLowerCase().contains(q)) return t;
+    }
+
+    // Word overlap scoring
+    final words = q
+        .split(RegExp(r'\W+'))
+        .where((w) => w.length >= 3)
+        .toSet();
+    if (words.isEmpty) return null;
+    AgentTask? best;
+    int bestScore = 0;
+    for (final t in mission.tasks) {
+      final titleLower = t.title.toLowerCase();
+      int score = 0;
+      for (final w in words) {
+        if (titleLower.contains(w)) score++;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = t;
+      }
+    }
+    return bestScore > 0 ? best : null;
+  }
+
+  Future<void> _runVoiceAutomation() async {
     String? spoken;
     try {
       spoken = await PlatformBridge.listenForSpeech(
-        prompt: 'Describe your goal, timeline, and daily time',
+        prompt: 'Speak an instruction or goal...',
       );
     } on PlatformException {
       _toast('Voice input is unavailable on this device.');
       return;
     }
     if (!mounted) return;
-    if (spoken == null || spoken.trim().length < 3) {
-      _toast('No goal heard. Tap the mic to try again.');
+    if (spoken == null || spoken.trim().length < 2) {
+      _toast('No instruction heard. Tap the mic to try again.');
       return;
     }
-    final parsed = AgentXEngine.parseVoiceGoal(spoken);
-    setState(() {
-      _busy = true;
-    });
-    final res = await AgentXEngine.createMissionWithFeedback(
-      goal: parsed.goal,
-      horizonDays: parsed.horizonDays,
-      dailyMinutes: parsed.dailyMinutes,
-      skillLevel: parsed.skillLevel,
-      focusStyle: parsed.focusStyle,
-      userPatternSummary:
-          AgentXEngine.analyzeProductivity(_missions).promptSummary,
+
+    final mission = _activeMission;
+    final cmd = await AgentXEngine.interpretVoiceCommand(
+      spoken,
       geminiApiKey: _geminiKey,
+      activeTaskTitles: mission?.tasks.map((t) => t.title).toList() ?? const [],
     );
     if (!mounted) return;
-    setState(() {
-      _missions.insert(0, res.mission);
-      _selectedMissionId = res.mission.id;
-      if (res.modelUsed != null) _geminiModel = res.modelUsed!;
-      _executeSection = 0;
-      _busy = false;
-    });
-    _goToTab(1);
-    await _persist();
-    _toast(
-      res.notice ??
-          'Built ${res.mission.totalTasks} steps from your voice goal.',
-    );
+
+    switch (cmd.action) {
+      case 'switch_theme':
+        final goDark = cmd.target != 'light';
+        await _setThemeMode(goDark);
+        _toast('Switched to ${goDark ? "Dark" : "Light"} mode.');
+        return;
+
+      case 'navigate_tab':
+        final idx = switch (cmd.target) {
+          'execute' => 1,
+          'activity' => 2,
+          'settings' => 3,
+          _ => 0,
+        };
+        _goToTab(idx);
+        return;
+
+      case 'backup_local':
+        await _saveBackupFile();
+        return;
+
+      case 'backup_drive':
+        await _saveBackupToDrive();
+        return;
+
+      case 'export_pdf':
+        if (mission == null) {
+          _toast('Create a mission first to export a PDF report.');
+          return;
+        }
+        final name = await PlatformBridge.sharePdfReport(
+          mission: mission,
+          typeLabel: toolShortLabel,
+        );
+        _toast(name != null ? 'Prepared $name' : 'Could not create PDF report.');
+        return;
+
+      case 'open_help':
+        await _openHelpAssistantSheet();
+        return;
+
+      case 'add_task':
+        if (mission == null) {
+          _toast('Create a mission first before adding a task.');
+          return;
+        }
+        final title = cmd.query.trim().isNotEmpty ? cmd.query.trim() : spoken.trim();
+        AgentXEngine.addCustomTask(
+          mission,
+          title: title,
+          dayLabel: 'Custom',
+          toolName: 'create_task_checklist',
+        );
+        setState(() => _executeSection = 0);
+        _goToTab(1);
+        await _persist();
+        _toast('Added "$title" to Pending.');
+        return;
+
+      case 'complete_task':
+      case 'uncomplete_task':
+        if (mission == null) {
+          _toast('No active mission found.');
+          return;
+        }
+        final target = _matchTaskByQuery(mission, cmd.query);
+        if (target == null) {
+          _toast('Could not find a task matching "${cmd.query}".');
+          return;
+        }
+        _goToTab(1);
+        await _toggleCheckbox(mission, target, cmd.action == 'complete_task');
+        return;
+
+      case 'delete_task':
+        if (mission == null) {
+          _toast('No active mission found.');
+          return;
+        }
+        final target = _matchTaskByQuery(mission, cmd.query);
+        if (target == null) {
+          _toast('Could not find a task matching "${cmd.query}".');
+          return;
+        }
+        _goToTab(1);
+        await _confirmDeleteTask(mission, target);
+        return;
+
+      case 'set_reminder':
+        if (mission == null) {
+          _toast('No active mission found.');
+          return;
+        }
+        final target = _matchTaskByQuery(mission, cmd.query) ??
+            mission.tasks.firstWhere(
+              (t) => t.status != 'verified',
+              orElse: () => mission.tasks.first,
+            );
+        final due = DateTime.now().add(Duration(minutes: cmd.offsetMinutes));
+        _goToTab(1);
+        await _setTaskDueTime(mission, target, due);
+        return;
+
+      case 'create_mission':
+      default:
+        setState(() => _busy = true);
+        final res = await AgentXEngine.createMissionWithFeedback(
+          goal: cmd.query.isNotEmpty ? cmd.query : spoken.trim(),
+          horizonDays: cmd.horizonDays,
+          dailyMinutes: cmd.dailyMinutes,
+          skillLevel: cmd.skillLevel,
+          focusStyle: cmd.focusStyle,
+          userPatternSummary:
+              AgentXEngine.analyzeProductivity(_missions).promptSummary,
+          geminiApiKey: _geminiKey,
+        );
+        if (!mounted) return;
+        setState(() {
+          _missions.insert(0, res.mission);
+          _selectedMissionId = res.mission.id;
+          if (res.modelUsed != null) _geminiModel = res.modelUsed!;
+          _executeSection = 0;
+          _busy = false;
+        });
+        _goToTab(1);
+        await _persist();
+        _toast(
+          res.notice ??
+              'Built ${res.mission.totalTasks} steps from your instruction.',
+        );
+        return;
+    }
   }
 
   Future<void> _openNewMissionSheet() async {
@@ -1653,15 +2155,15 @@ class _HomeShellState extends State<HomeShell> {
         title: Row(
           children: [
             Icon(Icons.warning_amber_rounded, color: AgentXColors.warn, size: 22),
-            SizedBox(width: 8),
-            Text(
-              'Reset demo data?',
+            const SizedBox(width: 8),
+            const Text(
+              'Clear all missions?',
               style: TextStyle(fontWeight: FontWeight.w800),
             ),
           ],
         ),
         content: Text(
-          'Are you sure you want to reset? This will remove your current missions, checklists, and quiz answers and restore the default sample mission.',
+          'Are you sure you want to clear everything? This removes all missions, checklists, quiz answers, and scheduled task reminders. Your name and theme stay saved.',
           style: TextStyle(
             fontSize: 13.5,
             color: AgentXColors.textSecondary,
@@ -1680,7 +2182,7 @@ class _HomeShellState extends State<HomeShell> {
             ),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text(
-              'Reset',
+              'Clear All',
               style: TextStyle(fontWeight: FontWeight.w800),
             ),
           ),
@@ -1689,18 +2191,22 @@ class _HomeShellState extends State<HomeShell> {
     );
     if (confirmed != true) return;
 
-    final seeded = await AgentXEngine.seedDemoMission();
+    for (final m in _missions) {
+      for (final t in m.tasks) {
+        await PlatformBridge.cancelTaskNotification(t.id);
+      }
+    }
     setState(() {
       _hasSeededDemo = true;
-      _missions = [seeded];
-      _selectedMissionId = seeded.id;
+      _missions.clear();
+      _selectedMissionId = null;
       _checklistState.clear();
       _quizAnswers.clear();
       _executeSection = 0;
     });
     _goToTab(0);
     await _persist();
-    _toast('Demo mission restored.');
+    _toast('All missions cleared.');
   }
 
   @override
@@ -1795,55 +2301,60 @@ class _HomeShellState extends State<HomeShell> {
       body: SafeArea(
         child: Stack(
           children: [
-            PageView(
-              controller: _pageCtrl,
-              physics: const BouncingScrollPhysics(),
-              onPageChanged: (i) => setState(() => _tab = i),
-              children: [
-                _buildMissionsTab(),
-                _buildExecuteTab(),
-                _buildLogsTab(),
-                _buildSystemTab(),
-              ],
+            ValueListenableBuilder<bool>(
+              valueListenable: _lockPageSwipe,
+              builder: (_, locked, child) => PageView(
+                controller: _pageCtrl,
+                physics: locked
+                    ? const NeverScrollableScrollPhysics()
+                    : const BouncingScrollPhysics(),
+                onPageChanged: (i) => setState(() => _tab = i),
+                children: [
+                  _buildMissionsTab(),
+                  _buildExecuteTab(),
+                  _buildLogsTab(),
+                  _buildSystemTab(),
+                ],
+              ),
             ),
             if (_busy)
               const AgentXLoadingOverlay(),
           ],
         ),
       ),
-      floatingActionButton: _tab == 0
-          ? Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                FloatingActionButton.small(
-                  heroTag: 'voice_goal_fab',
-                  backgroundColor: AgentXColors.elevated,
-                  foregroundColor: AgentXColors.cyan,
-                  elevation: 0,
-                  tooltip: 'Speak a goal',
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    side: BorderSide(color: AgentXColors.border),
-                  ),
-                  onPressed: _busy ? null : _createMissionByVoice,
-                  child: const Icon(Icons.mic_rounded),
-                ),
-                const SizedBox(width: 10),
-                FloatingActionButton.extended(
-                  heroTag: 'new_goal_fab',
-                  backgroundColor: AgentXColors.cyan,
-                  foregroundColor: AgentXColors.onAccent,
-                  elevation: 0,
-                  onPressed: _openNewMissionSheet,
-                  icon: const Icon(Icons.add_rounded),
-                  label: const Text(
-                    'New Goal',
-                    style: TextStyle(fontWeight: FontWeight.w800),
-                  ),
-                ),
-              ],
-            )
-          : null,
+      floatingActionButton: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FloatingActionButton.small(
+            heroTag: 'voice_goal_fab',
+            backgroundColor: AgentXColors.elevated,
+            foregroundColor: AgentXColors.cyan,
+            elevation: 0,
+            tooltip: 'Voice command',
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: AgentXColors.border),
+            ),
+            onPressed: _busy ? null : _runVoiceAutomation,
+            child: const Icon(Icons.mic_rounded),
+          ),
+          if (_tab == 0) ...[
+            const SizedBox(width: 10),
+            FloatingActionButton.extended(
+              heroTag: 'new_goal_fab',
+              backgroundColor: AgentXColors.cyan,
+              foregroundColor: AgentXColors.onAccent,
+              elevation: 0,
+              onPressed: _openNewMissionSheet,
+              icon: const Icon(Icons.add_rounded),
+              label: const Text(
+                'New Goal',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ],
+      ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           border: Border(top: BorderSide(color: AgentXColors.borderSoft)),
@@ -1947,6 +2458,27 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                     ),
                   ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            InkWell(
+              borderRadius: BorderRadius.circular(99),
+              onTap: _openHelpAssistantSheet,
+              child: Tooltip(
+                message: 'App help assistant',
+                child: Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    color: AgentXColors.card,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: AgentXColors.border),
+                  ),
+                  child: Icon(
+                    Icons.help_outline_rounded,
+                    size: 17,
+                    color: AgentXColors.cyan,
+                  ),
                 ),
               ),
             ),
@@ -2412,12 +2944,29 @@ class _HomeShellState extends State<HomeShell> {
     final isDone = task.status == 'verified';
     final isFailed = task.status == 'failed';
 
-    return Dismissible(
+    return Listener(
+      onPointerDown: (_) {
+        _taskPointers++;
+        if (!_lockPageSwipe.value) _lockPageSwipe.value = true;
+      },
+      onPointerUp: (_) {
+        if (_taskPointers > 0) _taskPointers--;
+        if (_taskPointers == 0 && _lockPageSwipe.value) {
+          _lockPageSwipe.value = false;
+        }
+      },
+      onPointerCancel: (_) {
+        if (_taskPointers > 0) _taskPointers--;
+        if (_taskPointers == 0 && _lockPageSwipe.value) {
+          _lockPageSwipe.value = false;
+        }
+      },
+      child: Dismissible(
       key: ValueKey('dismiss-${task.id}'),
       direction: DismissDirection.horizontal,
       dismissThresholds: const {
-        DismissDirection.startToEnd: 0.35,
-        DismissDirection.endToStart: 0.35,
+        DismissDirection.startToEnd: 0.28,
+        DismissDirection.endToStart: 0.28,
       },
       background: Container(
         margin: const EdgeInsets.only(bottom: 9),
@@ -2636,6 +3185,24 @@ class _HomeShellState extends State<HomeShell> {
               ),
             ),
           ),
+          IconButton(
+            tooltip: task.dueAtIso != null ? 'Edit reminder' : 'Set reminder',
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
+            icon: Icon(
+              task.dueAtIso != null && !isDone
+                  ? Icons.notifications_active_rounded
+                  : Icons.notifications_none_rounded,
+              size: 18,
+              color: task.isOverdue
+                  ? AgentXColors.error
+                  : (task.dueAtIso != null && !isDone
+                      ? AgentXColors.cyan
+                      : AgentXColors.textMuted),
+            ),
+            onPressed: () => _openSetReminderSheet(mission, task),
+          ),
           PopupMenuButton<String>(
             icon: Icon(
               Icons.more_vert_rounded,
@@ -2735,6 +3302,7 @@ class _HomeShellState extends State<HomeShell> {
         ],
       ),
       ),
+    ),
     );
   }
 
@@ -3699,6 +4267,127 @@ class _HomeShellState extends State<HomeShell> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AgentXColors.cyan,
+                      side: BorderSide(
+                        color: AgentXColors.cyan.withValues(alpha: 0.45),
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: _saveBackupToDrive,
+                    icon: const Icon(Icons.add_to_drive_rounded, size: 17),
+                    label: const Text(
+                      'Save to Google Drive',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Both local backups and Android Auto Backup stay enabled. Use Save to Google Drive to keep a permanent copy in your Drive folder (restorable anytime via Restore).',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: AgentXColors.textMuted,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        // NOTIFICATIONS & TEST ALERT
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.notifications_active_outlined,
+                      color: AgentXColors.cyan,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'Notifications',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Tap the bell icon on any task to set a reminder. AgentX sends a tailored, professional alert if a task reaches its due time before completion.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: AgentXColors.textSecondary,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AgentXColors.textPrimary,
+                          side: BorderSide(color: AgentXColors.border),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: () async {
+                          final res =
+                              await PlatformBridge.requestNotificationPermission();
+                          _askedNotifPermission = true;
+                          await _persist(skipAutoBackup: true);
+                          if (res == 'granted') {
+                            _toast('Notifications are enabled.');
+                          } else {
+                            _toast('Follow the system prompt to allow notifications.');
+                          }
+                        },
+                        icon: const Icon(Icons.security_rounded, size: 17),
+                        label: const Text(
+                          'Allow Alerts',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AgentXColors.cyan,
+                          foregroundColor: AgentXColors.onAccent,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: _sendTestNotification,
+                        icon: const Icon(
+                          Icons.notifications_rounded,
+                          size: 17,
+                        ),
+                        label: const Text(
+                          'Test Alert',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -3797,15 +4486,41 @@ class _HomeShellState extends State<HomeShell> {
         Card(
           child: ListTile(
             leading: Icon(
-              Icons.refresh_rounded,
-              color: AgentXColors.textSecondary,
+              Icons.support_agent_rounded,
+              color: AgentXColors.cyan,
             ),
             title: const Text(
-              'Reset Demo Mission',
+              'Help Assistant',
               style: TextStyle(fontWeight: FontWeight.w600),
             ),
             subtitle: Text(
-              'Restores the Python Exam Prep example.',
+              'Ask how to use any feature in AgentX.',
+              style: TextStyle(
+                fontSize: 12,
+                color: AgentXColors.textMuted,
+              ),
+            ),
+            trailing: Icon(
+              Icons.chevron_right_rounded,
+              size: 18,
+              color: AgentXColors.textMuted,
+            ),
+            onTap: _openHelpAssistantSheet,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: ListTile(
+            leading: Icon(
+              Icons.delete_sweep_outlined,
+              color: AgentXColors.error,
+            ),
+            title: const Text(
+              'Clear All Missions',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            subtitle: Text(
+              'Removes all missions, checklists, and quiz answers.',
               style: TextStyle(
                 fontSize: 12,
                 color: AgentXColors.textMuted,
