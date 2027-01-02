@@ -96,7 +96,9 @@ class ReminderReceiver : BroadcastReceiver() {
             return try {
                 ensureChannel(context)
                 val openIntent = Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra("open_action", "open_task")
+                    putExtra("open_task_id", taskId)
                 }
                 val contentPending = PendingIntent.getActivity(
                     context,
@@ -124,6 +126,27 @@ class ReminderReceiver : BroadcastReceiver() {
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to post notification: ${e.message}", e)
                 false
+            }
+        }
+
+        fun cancelAlarm(context: Context, taskId: String) {
+            if (taskId.isEmpty()) return
+            try {
+                val intent = Intent(context, ReminderReceiver::class.java)
+                val pending = PendingIntent.getBroadcast(
+                    context,
+                    taskId.hashCode(),
+                    intent,
+                    PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+                )
+                if (pending != null) {
+                    val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                    alarmManager.cancel(pending)
+                    pending.cancel()
+                }
+                NotificationManagerCompat.from(context).cancel(taskId.hashCode())
+            } catch (_: Exception) {
+                // Safe no-op
             }
         }
 

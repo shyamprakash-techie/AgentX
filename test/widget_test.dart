@@ -48,6 +48,10 @@ void main() {
         return 'granted';
       }
       if (call.method == 'sendTestNotification') return 'sent';
+      if (call.method == 'startVoiceRecording') return 'started';
+      if (call.method == 'stopVoiceRecording') return null;
+      if (call.method == 'cancelVoiceRecording') return true;
+      if (call.method == 'consumePendingLaunchAction') return null;
       if (call.method == 'listenForSpeech') {
         return 'Prepare for DBMS exam in 5 days 2 hours daily beginner';
       }
@@ -84,30 +88,50 @@ void main() {
     expect(find.text('Python Exam Prep'), findsNothing);
     expect(find.text('No missions yet'), findsOneWidget);
 
-    // Top-right Help Assistant button opens interactive Q&A sheet
+    // Top-right Help Assistant button opens enhanced interactive Q&A sheet
     await tester.tap(find.byTooltip('App help assistant'));
     await settle(tester);
     expect(find.text('AgentX Help Assistant'), findsOneWidget);
+    expect(find.text('Set up'), findsOneWidget);
+    await tester.tap(find.text('API key setup'));
+    await settle(tester);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -300));
+    await settle(tester);
+    expect(find.textContaining('Step-by-step AI Key setup'), findsOneWidget);
+    await tester.tap(find.text('Home widgets'));
+    await settle(tester);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -400));
+    await settle(tester);
+    expect(find.textContaining('AgentX Mission Tasks'), findsOneWidget);
+    await tester.drag(find.text('Home widgets').first, const Offset(-420, 0));
+    await settle(tester);
     await tester.tap(find.text('Swipe gestures'));
+    await settle(tester);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -500));
     await settle(tester);
     expect(find.textContaining('swipe RIGHT on any task'), findsOneWidget);
     await tester.tap(find.byTooltip('Close'));
     await settle(tester);
 
-    // Streamlined New Goal sheet opens cleanly without Error recovery demo
+    // Streamlined New Goal sheet opens cleanly without Error recovery demo and builds a mission
     await tester.tap(find.text('New Goal'));
     await settle(tester);
     expect(find.text('Build My Plan'), findsOneWidget);
     expect(find.textContaining('Personalize plan'), findsOneWidget);
     expect(find.text('Error recovery demo'), findsNothing);
-    await tester.tapAt(const Offset(10, 10));
+    await tester.tap(find.text('Exam prep'));
     await settle(tester);
-
-    // Animated Voice Orb creates mission directly when given a goal
-    await tester.tap(find.byTooltip('Voice command'));
+    await tester.tap(find.text('Build My Plan'));
     await settle(tester);
     expect(find.text('Execute'), findsOneWidget);
     expect(find.text('PENDING (5)'), findsOneWidget);
+
+    // Tapping Voice Orb without an API key prompts to add AI key (NO Google Speech Services popup)
+    await tester.tap(find.byTooltip('Voice command'));
+    await settle(tester);
+    expect(find.text('Get your Gemini API key'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await settle(tester);
 
     // Visible bell icon button on task row opens reminder sheet
     expect(find.byTooltip('Set reminder').first, findsOneWidget);
@@ -163,24 +187,26 @@ void main() {
     expect(find.text('GENERAL'), findsOneWidget);
     expect(find.text('Dark'), findsOneWidget);
     expect(find.text('Light'), findsOneWidget);
-    expect(find.text('Graphite'), findsOneWidget);
-    expect(find.text('Dusk'), findsOneWidget);
-    expect(find.text('Sand'), findsNothing);
+    expect(find.text('Royal'), findsOneWidget);
+    expect(find.text('Frost'), findsOneWidget);
+    expect(find.text('Graphite'), findsNothing);
+    expect(find.text('Dusk'), findsNothing);
 
-    // Cycle through all 4 matte themes smoothly
+    // Cycle through all 4 matte themes (2 dark + 2 light) smoothly
     await tester.tap(find.text('Light'));
     await settle(tester);
     expect(agentXTheme.value, 'light');
     expect(agentXDarkMode.value, isFalse);
 
-    await tester.tap(find.text('Graphite'));
+    await tester.tap(find.text('Royal'));
     await settle(tester);
-    expect(agentXTheme.value, 'graphite');
+    expect(agentXTheme.value, 'royal_dark');
     expect(agentXDarkMode.value, isTrue);
 
-    await tester.tap(find.text('Dusk'));
+    await tester.tap(find.text('Frost'));
     await settle(tester);
-    expect(agentXTheme.value, 'dusk');
+    expect(agentXTheme.value, 'royal_light');
+    expect(agentXDarkMode.value, isFalse);
 
     await tester.tap(find.text('Dark'));
     await settle(tester);
@@ -293,8 +319,15 @@ void main() {
     expect(parsed.focusStyle, 'Exam Prep');
 
     expect((await AgentXEngine.interpretVoiceCommand('Switch to light mode')).action, 'switch_theme');
-    expect((await AgentXEngine.interpretVoiceCommand('Switch to graphite')).target, 'graphite');
-    expect((await AgentXEngine.interpretVoiceCommand('Switch to dusk')).target, 'dusk');
+    expect((await AgentXEngine.interpretVoiceCommand('change to light')).target, 'light');
+    expect((await AgentXEngine.interpretVoiceCommand('change to light')).action, 'switch_theme');
+    expect((await AgentXEngine.interpretVoiceCommand('Switch to royal')).target, 'royal_dark');
+    expect((await AgentXEngine.interpretVoiceCommand('Switch to frost')).target, 'royal_light');
+    expect((await AgentXEngine.interpretVoiceCommand('settings')).action, 'navigate_tab');
+    expect((await AgentXEngine.interpretVoiceCommand('checklist')).action, 'execute_section');
+    expect((await AgentXEngine.interpretVoiceCommand('report')).action, 'execute_section');
+    expect((await AgentXEngine.interpretVoiceCommand('go back')).action, 'navigate_tab');
+    expect((await AgentXEngine.interpretVoiceCommand('Book a flight to Goa in 3 days')).action, 'create_mission');
     expect((await AgentXEngine.interpretVoiceCommand('Add task revise SQL joins')).action, 'add_task');
     expect((await AgentXEngine.interpretVoiceCommand('Mark task 1 done')).action, 'complete_task');
     expect((await AgentXEngine.interpretVoiceCommand('Save backup to Google Drive')).action, 'backup_drive');

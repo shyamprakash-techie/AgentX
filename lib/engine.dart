@@ -625,7 +625,9 @@ Only reference real features that exist in AgentX:
   * Three-dots menu also has Open details, Set reminder (due time + tailored professional notifications that auto-cancel on completion/delete), and Add to calendar.
   * Report section exports a styled A4 PDF report.
 - Activity tab: Productivity Insights card (completion rate, peak window, strongest task type, coaching tip fed into future plans) plus filterable activity log.
-- Settings tab: Dark / Light toggle (strictly two options), Backup & Restore (Save Backup to Downloads/AgentX/agentx_backup.json, Save to Google Drive export, Restore file picker, Auto-backup on every change & hourly toggle, pre-onboarding Backup Found restore screen, and Android Auto Backup), Notifications (Allow Alerts and Allow Exact-Time Alarms — no Test Alert button), Your Name editor, Help Assistant, Clear All Missions warning dialog, and AI Key setup (with a "Get your Gemini API key" link right below Test Connection).
+- Settings tab (4 neat grouped sections: Appearance, General, Backup & Restore, Support & Data): 4 matte themes in a 2x2 grid (Dark OLED Emerald, Light Sage White, Royal Midnight Blue, Frost Royal Porcelain), Backup & Restore (Downloads/AgentX/agentx_backup.json on every change & hourly, Save to Google Drive export, Restore picker, Backup Found pre-onboarding screen, and Android Auto Backup including the API key), Notifications (Allow Alerts and Allow Exact-Time Alarms — no Test Alert button; tapping any reminder opens that exact task), Your Name editor, Help Assistant, collapsible Built-in Tools, Clear All Missions dialog, and AI Key setup ("Get your Gemini API key" link right below Test Connection).
+- Direct in-app Voice Orb (no Google speech popup): records audio in-app and sends it directly to Gemini 3.5 Flash-Lite to run 29 actions, chain multi-step commands, or answer questions conversationally.
+- 2 interactive Android home screen widgets: "AgentX Missions" (switch active mission) and "AgentX Mission Tasks" (mark pending tasks done directly from the home screen, cycle missions with "Next ›").
 - Horizontal swiping switches smoothly between Missions, Execute, Activity, and Settings tabs.
 - Do not mention underlying vendor/model names unless answering specifically where to obtain an API key (Settings -> Add AI Key -> Get your Gemini API key).
 
@@ -683,31 +685,37 @@ Question: "$q"
 
   static String _offlineAppHelp(String question) {
     final l = question.toLowerCase();
+    if (l.contains('start') || l.contains('new') || l.contains('first') || l.contains('beginner') || l.contains('tutorial')) {
+      return 'Welcome to AgentX! Quick start:\n1. Tap New Goal (bottom button) and type or pick a starter like Exam prep or 3-day trip.\n2. AgentX builds an actionable checklist in Execute — tap any task to see its full Action Guide.\n3. Swipe RIGHT to complete a task, or swipe LEFT to delete instantly with Undo.\n4. Tap the bell icon on any task to schedule an exact-time reminder (tapping the alert opens that task directly).\n5. Want custom AI plans & the in-app voice assistant? Open Settings → AI Planner → Add AI Key (it takes ~60 seconds and is free to start).';
+    }
+    if (l.contains('api') || l.contains('key') || l.contains('setup') || l.contains('connect') || l.contains('gemini')) {
+      return 'Step-by-step AI Key setup (free to start):\n1. Open Settings → General → AI Planner → Add AI Key (or tap the button below).\n2. Tap "Get your Gemini API key" directly under Test Connection to open Google AI Studio.\n3. Sign in with your Google account and tap "Create API key".\n4. Copy the key, return to AgentX, paste it into the box, and tap Test Connection.\n5. Once verified, tap Save — your custom AI plans, Action Guides, tailored reminders, and direct voice assistant all unlock.\n\nNo key yet? You can still create missions with the smart offline planner, manage checklists, set reminders, export PDFs, back up data, and use both home screen widgets.';
+    }
+    if (l.contains('widget') || l.contains('home screen') || l.contains('pin')) {
+      return 'AgentX includes 2 interactive home screen widgets:\n• AgentX Missions: Shows up to 3 active missions with live progress %. Tap any mission row to switch to it.\n• AgentX Mission Tasks: Shows one mission\'s progress bar and next 3 pending tasks. Tap any task row to mark it DONE directly from your home screen, or tap "Next ›" to cycle missions.\n\nTo add them: long-press an empty spot on your Android home screen → Widgets → AgentX.';
+    }
     if (l.contains('swipe') || l.contains('gesture') || l.contains('delete') || l.contains('complete')) {
       return 'In the Execute checklist, swipe RIGHT on any task to mark it completed (or pending), and swipe LEFT to delete it immediately with Undo. Long-press a task (or tap three dots → Delete task) if you want a confirmation dialog. Swipe anywhere outside a task card to switch tabs.';
     }
-    if (l.contains('voice') || l.contains('mic') || l.contains('speak') || l.contains('automat')) {
-      return 'Tap the bottom-middle mic button (just left of New Goal, or bottom-right on other tabs) to control the whole app by voice. Say single or multi-step instructions like: "Add task pack charger and remind me in 2 hours", "Switch to light mode", "Open Goa mission", "Mark task 1 done", "Delete task 2", "Run all pending", "Save backup to Google Drive", "Export PDF", "Call me Shyam", or describe any new goal to plan automatically.';
+    if (l.contains('voice') || l.contains('mic') || l.contains('orb') || l.contains('speak') || l.contains('automat')) {
+      return 'Tap the animated Voice Orb (bottom-middle next to New Goal, or bottom-right on other tabs) to talk directly to AgentX inside the app — no Google speech popup appears.\n• Tap Send (or tap the orb again) when you finish speaking.\n• Say single or multi-step commands like "Change to Royal theme", "Add task pack charger and remind me in 2 hours", "Open settings", "Show report", or ask questions like "How many tasks are pending?"\n• Note: The voice assistant requires an AI key (Settings → AI Planner) and internet.';
     }
     if (l.contains('drive') || l.contains('backup') || l.contains('restore') || l.contains('cloud')) {
-      return 'Go to Settings → Backup & Restore. AgentX updates Downloads/AgentX/agentx_backup.json automatically after every change and every hour (toggleable via Auto-backup). Android Auto Backup also backs up state to your Google account, and Save to Google Drive exports directly to Drive. On a fresh reinstall, AgentX checks for a local backup before asking your name — or tap "Already used AgentX? Restore Backup" on the welcome screen.';
+      return 'Go to Settings → Backup & Restore. AgentX updates Downloads/AgentX/agentx_backup.json automatically within 2 seconds of every change and hourly in the background (toggleable). Android Auto Backup also backs up your state & API key to your Google account, and Save to Google Drive exports a portable copy. On a fresh reinstall, AgentX checks for a local backup before asking your name — or tap "Already used AgentX? Restore Backup" on the welcome screen.';
     }
     if (l.contains('remind') || l.contains('notif') || l.contains('alarm') || l.contains('calendar') || l.contains('due')) {
-      return 'Open any task\'s three-dots menu and tap Set reminder to choose a deadline. AgentX sends a tailored, professional notification if the task is still pending when time is up, and cancels it automatically when completed or deleted. Tap Add to calendar in the same menu to create a calendar event.';
-    }
-    if (l.contains('api') || l.contains('key') || l.contains('setup') || l.contains('connect')) {
-      return 'Open Settings → Add AI Key (or tap the AI Setup pill on Missions). Tap "Get your Gemini API key" directly below Test Connection to open Google AI Studio, create a key, paste it back into AgentX, and tap Test Connection.';
+      return 'Tap the bell icon on any task (or three dots → Set reminder) to choose a deadline. AgentX sends a tailored, professional notification if the task is still pending when time is up, cancels it automatically when completed or deleted, and tapping the notification opens that exact task inside AgentX. Use Add to calendar in the same menu for calendar events.';
     }
     if (l.contains('pdf') || l.contains('report') || l.contains('export') || l.contains('share')) {
       return 'Inside any mission on the Execute tab, switch to the Report section and tap Export PDF Report to generate and share a formatted A4 PDF summary of your progress, tasks, and recent activity.';
     }
-    if (l.contains('theme') || l.contains('dark') || l.contains('light') || l.contains('color')) {
-      return 'Open Settings → Appearance to switch between Dark (pure black OLED with matte emerald accents) and Light mode instantly.';
+    if (l.contains('theme') || l.contains('dark') || l.contains('light') || l.contains('royal') || l.contains('frost') || l.contains('color')) {
+      return 'Open Settings → Appearance to pick from 4 matte themes in a 2×2 grid: Dark (OLED Emerald), Light (Sage White), Royal (Midnight Blue), and Frost (Royal Porcelain). You can also switch by voice ("Change to Royal" or "Switch to Frost"). Both home screen widgets match your active theme automatically.';
     }
     if (l.contains('insight') || l.contains('analytic') || l.contains('pattern') || l.contains('habit')) {
       return 'Open the Activity tab to view your Productivity Insights card — it tracks your completion rate, peak focus window, strongest task type, and tailored advice. AgentX also uses those patterns when building future plans.';
     }
-    return 'AgentX helps you plan, execute, verify, and adapt goals. Try asking about: swipe gestures, voice goals, Google Drive backup, task reminders, Productivity Insights, PDF reports, Dark/Light mode, or API key setup.';
+    return 'AgentX helps you plan, execute, verify, and adapt goals. Ask me about: Getting started, API key setup, Home widgets, Voice assistant, Swipe gestures, Reminders, Backup & restore, PDF reports, or Themes (Dark / Light / Royal / Frost).';
   }
 
   /// Generates polished, professional reminder notification copy using the
@@ -982,7 +990,7 @@ Allowed "action" values:
 - "set_reminder" (query: task title or number, offsetMinutes: integer >= 1)
 - "clear_reminder" (query: task title or number)
 - "add_to_calendar" (query: task title or number)
-- "switch_theme" (target: "dark", "light", "graphite", or "dusk")
+- "switch_theme" (target: "dark", "light", "royal_dark", or "royal_light")
 - "navigate_tab" (target: "missions", "execute", "activity", or "settings")
 - "execute_section" (target: "checklist", "plan", or "report")
 - "log_filter" (target: "ALL", "PLAN", "EXECUTE", "VERIFY", or "ADAPT")
@@ -997,6 +1005,11 @@ Allowed "action" values:
 - "allow_notifications"
 - "exact_alarm_settings"
 - "open_help"
+
+INTENT PRIORITY (CRITICAL — NEVER CLASH WITH create_mission):
+1. In-app actions ALWAYS win over "create_mission". If the user mentions changing theme/color, navigating tabs/sections, backups, restore, PDF/share, notifications/alarms, API key, renaming, help, filtering logs, running/adapting/clearing/switching/deleting missions, or adding/opening/completing/reopening/deleting/reminding/calendar-saving a task — NEVER return "create_mission".
+2. Short control phrases (e.g. "change to light", "switch to royal", "go to settings", "show report", "backup", "help", "checklist", "activity") are ALWAYS in-app actions, never goals.
+3. Only return "create_mission" when the user clearly states a real-world goal, study plan, trip, or project to plan into tasks.
 
 Existing missions: $missionList
 Active mission tasks: $taskList
@@ -1124,6 +1137,242 @@ Return ONLY strict JSON with key "commands":
     return localChain;
   }
 
+  static const Set<String> _voiceActionAllowlist = {
+    'create_mission',
+    'switch_mission',
+    'delete_mission',
+    'clear_all_missions',
+    'run_all_pending',
+    'adapt_mission',
+    'add_task',
+    'open_task',
+    'complete_task',
+    'uncomplete_task',
+    'delete_task',
+    'set_reminder',
+    'clear_reminder',
+    'add_to_calendar',
+    'switch_theme',
+    'navigate_tab',
+    'execute_section',
+    'log_filter',
+    'backup_local',
+    'backup_drive',
+    'restore_backup',
+    'toggle_auto_backup',
+    'export_pdf',
+    'share_summary',
+    'rename_user',
+    'open_api_key',
+    'allow_notifications',
+    'exact_alarm_settings',
+    'open_help',
+  };
+
+  /// Sends recorded in-app audio (AAC/MP4) directly to Gemini 3.5 Flash-Lite
+  /// so the app behaves as a true voice assistant without Google Speech Services.
+  static Future<({
+    String transcript,
+    String reply,
+    List<VoiceCommand> commands,
+    String? error,
+  })> interpretVoiceAudioCommands({
+    required String audioBase64,
+    required String geminiApiKey,
+    String mimeType = 'audio/mp4',
+    String userName = '',
+    List<String> missionTitles = const [],
+    List<String> activeTaskTitles = const [],
+  }) async {
+    final apiKey = geminiApiKey.trim();
+    if (apiKey.isEmpty) {
+      return (
+        transcript: '',
+        reply: '',
+        commands: const <VoiceCommand>[],
+        error: 'Add an AI key in Settings → AI Planner to use the voice assistant.',
+      );
+    }
+
+    final prompt = '''
+You are the built-in voice assistant for AgentX (a personal planning Android app).
+Listen carefully to the user's audio recording (handle Indian English accents, mixed phrasing, acronyms like DBMS/SQL/AI, and names accurately).
+User name: "${userName.trim()}".
+Existing missions: ${jsonEncode(missionTitles.take(10).toList())}.
+Active mission tasks: ${jsonEncode(activeTaskTitles.take(15).toList())}.
+
+Return ONLY valid JSON:
+{
+  "transcript": "<exact short summary of what the user said>",
+  "reply": "<friendly 1-sentence confirmation as AgentX assistant, e.g., Switching to Royal theme and adding pack charger.>",
+  "commands": [
+    {"action": "...", "query": "", "target": "", "offsetMinutes": 60}
+  ]
+}
+
+If the recording is silent or unintelligible, return {"transcript":"","reply":"I couldn't hear anything clearly. Please try again.","commands":[]}.
+
+Available actions (1 to 5 steps in order spoken; keep a compound goal like "Learn Python and SQL in 5 days" as ONE create_mission):
+- "create_mission" (query: full goal description including timeline/time/level/focus)
+- "switch_mission" (query: mission name)
+- "delete_mission" (query: mission name)
+- "clear_all_missions"
+- "run_all_pending"
+- "adapt_mission" (query: what changed)
+- "add_task" (query: new task title)
+- "open_task" (query: task title or 1-based number)
+- "complete_task" (query: task title or 1-based number)
+- "uncomplete_task" (query: task title or 1-based number)
+- "delete_task" (query: task title or 1-based number)
+- "set_reminder" (query: task title or number, offsetMinutes: integer >= 1)
+- "clear_reminder" (query: task title or number)
+- "add_to_calendar" (query: task title or number)
+- "switch_theme" (target: "dark", "light", "royal_dark", or "royal_light")
+- "navigate_tab" (target: "missions", "execute", "activity", or "settings")
+- "execute_section" (target: "checklist", "plan", or "report")
+- "log_filter" (target: "ALL", "PLAN", "EXECUTE", "VERIFY", or "ADAPT")
+- "backup_local"
+- "backup_drive"
+- "restore_backup"
+- "toggle_auto_backup" (target: "on" or "off")
+- "export_pdf"
+- "share_summary"
+- "rename_user" (query: new name)
+- "open_api_key"
+- "allow_notifications"
+- "exact_alarm_settings"
+- "open_help"
+
+INTENT PRIORITY (CRITICAL — NEVER CLASH WITH create_mission):
+1. In-app actions ALWAYS win over "create_mission". If the user mentions changing theme/color, navigating tabs/sections, backups, restore, PDF/share, notifications/alarms, API key, renaming, help, filtering logs, running/adapting/clearing/switching/deleting missions, or adding/opening/completing/reopening/deleting/reminding/calendar-saving a task — NEVER return "create_mission".
+2. Short control phrases (e.g. "change to light", "switch to royal", "go to settings", "show report", "backup", "help", "checklist", "activity") are ALWAYS in-app actions, never goals.
+3. If the user asks a question or makes casual conversation (e.g. "Hi", "What are my missions?", "How many tasks are pending?", "What can you do?"), answer clearly in "reply" and return "commands": [] — NEVER create a mission for a question.
+4. Only return "create_mission" when the user clearly states a real-world goal, study plan, trip, or project to plan into tasks.
+''';
+
+    String lastError = 'Could not reach the voice assistant.';
+    final candidates = _fastCandidates(apiKey);
+    for (final model in candidates) {
+      HttpClient? client;
+      try {
+        client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+        final uri = Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
+        );
+        final req = await client.postUrl(uri);
+        req.headers.contentType = ContentType.json;
+        req.headers.set('x-goog-api-key', apiKey);
+        req.write(jsonEncode({
+          'contents': [
+            {
+              'parts': [
+                {'text': prompt},
+                {
+                  'inlineData': {
+                    'mimeType': mimeType,
+                    'data': audioBase64,
+                  }
+                },
+              ]
+            }
+          ],
+          'generationConfig': {
+            'maxOutputTokens': 420,
+            'responseMimeType': 'application/json',
+          },
+        }));
+        final resp = await req.close().timeout(const Duration(seconds: 18));
+        final bodyStr = await resp.transform(utf8.decoder).join();
+        if (resp.statusCode != 200) {
+          lastError = _extractErrorMessage(resp.statusCode, bodyStr);
+          if (resp.statusCode == 400 && bodyStr.toLowerCase().contains('api key') ||
+              resp.statusCode == 401 ||
+              resp.statusCode == 403) {
+            return (
+              transcript: '',
+              reply: '',
+              commands: const <VoiceCommand>[],
+              error: lastError,
+            );
+          }
+          continue;
+        }
+        final decoded = jsonDecode(bodyStr) as Map<String, dynamic>;
+        final cands = decoded['candidates'] as List<dynamic>? ?? [];
+        if (cands.isEmpty) continue;
+        final parts = ((cands.first as Map)['content'] as Map?)?['parts']
+                as List<dynamic>? ??
+            [];
+        if (parts.isEmpty) continue;
+        final rawText = (parts.first as Map)['text']?.toString() ?? '';
+        final cleaned = _stripJsonFences(rawText);
+        final parsed = jsonDecode(cleaned) as Map<String, dynamic>;
+        final transcript = (parsed['transcript']?.toString() ?? '').trim();
+        final reply = (parsed['reply']?.toString() ?? '').trim();
+        final rawList = parsed['commands'] as List<dynamic>? ?? [];
+
+        final results = <VoiceCommand>[];
+        for (final item in rawList) {
+          if (item is! Map) continue;
+          final action = (item['action']?.toString() ?? '').trim();
+          if (!_voiceActionAllowlist.contains(action)) continue;
+          final query = (item['query']?.toString() ?? '').trim();
+          final target = (item['target']?.toString() ?? '').trim();
+          final offsetMin = _toInt(item['offsetMinutes'], 60).clamp(1, 10080);
+          if (action == 'create_mission') {
+            final goalSpec = parseVoiceGoal(
+              query.isNotEmpty ? query : transcript,
+            );
+            results.add(VoiceCommand(
+              action: 'create_mission',
+              query: goalSpec.goal,
+              horizonDays: goalSpec.horizonDays,
+              dailyMinutes: goalSpec.dailyMinutes,
+              skillLevel: goalSpec.skillLevel,
+              focusStyle: goalSpec.focusStyle,
+            ));
+          } else {
+            results.add(VoiceCommand(
+              action: action,
+              query: query,
+              target: action == 'log_filter'
+                  ? target.toUpperCase()
+                  : target.toLowerCase(),
+              offsetMinutes: offsetMin,
+            ));
+          }
+        }
+        if (results.isEmpty && transcript.isNotEmpty) {
+          results.addAll(_parseLocalVoiceCommandChain(transcript));
+        }
+        _rememberWorkingModel(apiKey, model);
+        return (
+          transcript: transcript,
+          reply: reply,
+          commands: results.take(5).toList(),
+          error: null,
+        );
+      } on SocketException {
+        return (
+          transcript: '',
+          reply: '',
+          commands: const <VoiceCommand>[],
+          error: 'No internet connection for the voice assistant.',
+        );
+      } catch (e) {
+        lastError = 'Could not process voice audio ($e).';
+      } finally {
+        client?.close(force: true);
+      }
+    }
+    return (
+      transcript: '',
+      reply: '',
+      commands: const <VoiceCommand>[],
+      error: lastError,
+    );
+  }
+
   static List<VoiceCommand> _parseLocalVoiceCommandChain(String text) {
     final single = _parseLocalVoiceCommand(text);
     // Split on explicit sequence connectors when every segment is a direct app action
@@ -1147,17 +1396,34 @@ Return ONLY strict JSON with key "commands":
   static VoiceCommand _parseLocalVoiceCommand(String text) {
     final lower = text.toLowerCase().trim();
 
-    // Theme switches
-    if (lower.contains('graphite') || lower.contains('copper')) {
-      return const VoiceCommand(action: 'switch_theme', target: 'graphite');
+    // Theme switches (catch natural phrasings so they never clash with create_mission)
+    final wantsThemeVerb = RegExp(
+      r'\b(change|switch|turn|set|make|go|use|apply|enable|activate|put|theme|mode|appearance|color|colour)\b',
+    ).hasMatch(lower);
+    if (lower.contains('frost') ||
+        lower.contains('porcelain') ||
+        lower.contains('royal light') ||
+        lower.contains('light blue') ||
+        (lower.contains('blue') && lower.contains('light'))) {
+      return const VoiceCommand(action: 'switch_theme', target: 'royal_light');
     }
-    if (lower.contains('dusk') || lower.contains('plum') || lower.contains('purple')) {
-      return const VoiceCommand(action: 'switch_theme', target: 'dusk');
+    if (lower.contains('royal') ||
+        lower.contains('midnight') ||
+        lower.contains('navy') ||
+        lower.contains('royal blue') ||
+        (wantsThemeVerb && lower.contains('blue'))) {
+      return const VoiceCommand(action: 'switch_theme', target: 'royal_dark');
     }
-    if (lower.contains('light mode') || lower.contains('light theme') || lower == 'go light') {
+    if (lower.contains('light mode') ||
+        lower.contains('light theme') ||
+        lower == 'light' ||
+        (wantsThemeVerb && RegExp(r'\blight\b').hasMatch(lower) && !lower.contains('flight'))) {
       return const VoiceCommand(action: 'switch_theme', target: 'light');
     }
-    if (lower.contains('dark mode') || lower.contains('dark theme') || lower == 'go dark') {
+    if (lower.contains('dark mode') ||
+        lower.contains('dark theme') ||
+        lower == 'dark' ||
+        (wantsThemeVerb && RegExp(r'\bdark\b').hasMatch(lower))) {
       return const VoiceCommand(action: 'switch_theme', target: 'dark');
     }
 
@@ -1229,24 +1495,41 @@ Return ONLY strict JSON with key "commands":
     }
 
     // Execute sub-sections
-    if (RegExp(r'\b(show|open|go to)\s+(the\s+)?(plan and tools|plan & tools|tools)\b').hasMatch(lower)) {
+    if (RegExp(r'\b(show|open|go to|change to|switch to)\s+(the\s+)?(plan and tools|plan & tools|tools)\b').hasMatch(lower) ||
+        lower == 'tools' ||
+        lower == 'plan and tools') {
       return const VoiceCommand(action: 'execute_section', target: 'plan');
     }
-    if (RegExp(r'\b(show|open|go to)\s+(the\s+)?report\b').hasMatch(lower)) {
+    if (RegExp(r'\b(show|open|go to|change to|switch to)\s+(the\s+)?report\b').hasMatch(lower) ||
+        lower == 'report' ||
+        lower == 'reports') {
       return const VoiceCommand(action: 'execute_section', target: 'report');
+    }
+    if (lower == 'checklist' || lower == 'show checklist' || lower == 'open checklist') {
+      return const VoiceCommand(action: 'execute_section', target: 'checklist');
     }
 
     // Tab navigation
-    if (RegExp(r'\b(open|go to|show|switch to)\s+(the\s+)?settings\b').hasMatch(lower)) {
+    if (RegExp(r'\b(open|go to|show|switch to|change to|move to)\s+(the\s+)?settings?\b').hasMatch(lower) ||
+        lower == 'settings' ||
+        lower == 'setting') {
       return const VoiceCommand(action: 'navigate_tab', target: 'settings');
     }
-    if (RegExp(r'\b(open|go to|show|switch to)\s+(the\s+)?(activity|logs?|insights?)\b').hasMatch(lower)) {
+    if (RegExp(r'\b(open|go to|show|switch to|change to|move to)\s+(the\s+)?(activity|logs?|insights?)\b').hasMatch(lower) ||
+        lower == 'activity' ||
+        lower == 'logs' ||
+        lower == 'insights') {
       return const VoiceCommand(action: 'navigate_tab', target: 'activity');
     }
-    if (RegExp(r'\b(open|go to|show|switch to)\s+(the\s+)?(execute|checklist|tasks?)\b').hasMatch(lower)) {
+    if (RegExp(r'\b(open|go to|show|switch to|change to|move to)\s+(the\s+)?(execute|tasks?)\b').hasMatch(lower) ||
+        lower == 'execute' ||
+        lower == 'tasks') {
       return const VoiceCommand(action: 'navigate_tab', target: 'execute');
     }
-    if (RegExp(r'\b(open|go to|show|switch to)\s+(the\s+)?(missions?|home)\b').hasMatch(lower)) {
+    if (RegExp(r'\b(open|go to|show|switch to|change to|move to)\s+(the\s+)?(missions?|home)\b').hasMatch(lower) ||
+        lower == 'missions' ||
+        lower == 'home' ||
+        lower == 'go back') {
       return const VoiceCommand(action: 'navigate_tab', target: 'missions');
     }
 

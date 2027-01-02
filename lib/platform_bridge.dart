@@ -275,4 +275,38 @@ class PlatformBridge {
       return null;
     }
   }
+
+  static Future<String> startVoiceRecording() async {
+    try {
+      final res = await _channel.invokeMethod<String>('startVoiceRecording');
+      return res ?? 'error';
+    } catch (_) {
+      return 'error';
+    }
+  }
+
+  static Future<String?> stopVoiceRecording() async {
+    try {
+      return await _channel.invokeMethod<String>('stopVoiceRecording');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> cancelVoiceRecording() async {
+    try {
+      await _channel.invokeMethod('cancelVoiceRecording');
+    } catch (_) {}
+  }
+
+  static Future<Map<String, String>?> consumePendingLaunchAction() async {
+    try {
+      final res = await _channel
+          .invokeMethod<Map<dynamic, dynamic>>('consumePendingLaunchAction');
+      if (res == null) return null;
+      return res.map((k, v) => MapEntry(k.toString(), v.toString()));
+    } catch (_) {
+      return null;
+    }
+  }
 }

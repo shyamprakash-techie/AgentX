@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_missions_name">AgentX Missions</string>
+    <string name="widget_missions_desc">Minimal overview of your active missions and progress.</string>
+    <string name="widget_tasks_name">AgentX Mission Tasks</string>
+    <string name="widget_tasks_desc">Focused view of one mission\'s progress and next pending tasks.</string>
+</resources>

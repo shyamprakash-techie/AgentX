@@ -3,30 +3,33 @@
 > **PLAN. EXECUTE. VERIFY. ADAPT.**
 > From AI-generated plans to verified task execution — right on your Android phone.
 
-## Download APK (v1.4.1)
+## Download APK (v1.4.2)
 
-Tap here to download **`AgentX.apk`** (`v1.4.1`, `versionCode 7`, Android 7.0+ / API 24–36) directly to your Android phone:
+Tap here to download **`AgentX.apk`** (`v1.4.2`, `versionCode 8`, Android 7.0+ / API 24–36) directly to your Android phone:
 
-- **[Download AgentX.apk (v1.4.1)](https://github.com/shyamprakash-techie/AgentX/raw/refs/heads/download/AgentX.apk)**
-- Release page: [AgentX v1.4.1](https://github.com/shyamprakash-techie/AgentX/releases/tag/v1.4.1)
+- **[Download AgentX.apk (v1.4.2)](https://github.com/shyamprakash-techie/AgentX/raw/refs/heads/download/AgentX.apk)**
+- Release page: [AgentX v1.4.2](https://github.com/shyamprakash-techie/AgentX/releases/tag/v1.4.2)
 
 > Tip: When installing a sideloaded college project build, allow *"Install unknown apps"* for your browser/Files app if prompted, and tap **Install anyway** if Google Play Protect asks.
 
-## What's New in v1.4.1
+## What's New in v1.4.2
 
-- **Gemini 3.5 Flash-Lite:** Prioritizes `gemini-3.5-flash-lite` (with automatic fallback to `gemini-3.1-flash-lite`, `gemini-2.5-flash-lite`, and `gemini-3.6-flash`), removes deprecated `temperature` parameters, bumps output token headroom, and handles HTTP 404/network errors cleanly with offline fallback.
-- **Animated Voice Orb & 29-Action Multi-Step Control:** Replaced the plain mic glyph with **`AgentXVoiceOrb`** — a matte-emerald living 5-bar waveform, rotating orbital arcs, and breathing pulse ring (with reduced-motion support). Controls 29 actions across missions, tasks, reminders, calendar, exports, navigation, themes, and settings — including chained multi-step instructions while keeping compound goals as one mission.
-- **4 Matte Themes (Balanced 2×2 Grid):** Keeps the exact original **Dark** (OLED Emerald) and **Light** (Sage White) modes untouched, plus **Graphite** (Matte Copper) and **Dusk** (Obsidian Plum) — switchable via **Settings → Appearance** or voice.
-- **Cleanly Organized Settings Tab:** Regrouped into 4 uncluttered sections (**Appearance**, **General**, **Backup & Restore**, **Support & Data**) with hairline dividers and collapsible **Built-in Tools**.
-- **On-Change & Hourly Auto-Backup + Restore-First Startup:** Automatically updates `Downloads/AgentX/agentx_backup.json` within 2 seconds of any change and checks hourly in the background (`BackupReceiver`), overwriting in place to prevent duplicate files. Checks for a local backup **before** asking your name on fresh installs (**Backup Found → Restore My Data**), adds **Already used AgentX? Restore Backup** on the welcome screen, and keeps `agentx_state.json` (including your Gemini API key) backed up via Android Auto Backup while excluding plain-text keys from portable JSON files.
-- **Streamlined New Goal Sheet:** Clean goal card, 1-tap starter chips, compact **Timeline | Daily time** bar, collapsible **Personalize plan**, and removed the presentation-only *Error recovery demo* dropdown.
+- **2 Interactive Home Screen Widgets (Theme-Aware):**
+  - **AgentX Missions:** Minimal overview of up to 3 active missions with live progress `%`; tap any mission row to switch to it directly.
+  - **AgentX Mission Tasks:** Focused view of one mission's progress bar and next 3 pending tasks; tap any task row to mark it **done directly from your home screen** (cancels its reminder alarm and syncs live on app resume), or tap **`Next ›`** to cycle missions.
+- **Direct Notification Deep-Linking:** Tapping any scheduled task reminder notification opens AgentX straight to that mission and opens that exact task's **Action Guide & Resources** sheet.
+- **True In-App Voice Assistant (NO Google Speech Services):** Native `MediaRecorder` captures AAC audio inside the app and sends it directly to **Gemini 3.5 Flash-Lite** — zero Google voice popup or dialog box. Shows a sleek inline **Listening...** bar with pulsing dots, timer, **Cancel**, and **Send**, returns a transcript + 1-line assistant reply, and answers questions conversationally.
+- **Universal Anti-Clash Intent Priority:** Short in-app commands (*"change to light"*, *"switch to royal"*, *"settings"*, *"checklist"*, *"report"*, *"go back"*) and questions always beat `create_mission`; real goals (*"Book a flight to Goa in 3 days"*) still create missions.
+- **4 Matte Themes (Balanced 2×2 Grid):** Keeps your exact original **Dark** (OLED Emerald) and **Light** (Sage White) modes untouched, plus **Royal** (dark midnight blue) and **Frost** (light royal porcelain).
+- **Enhanced Existing Help Assistant:** Same familiar layout with richer step-by-step **Getting started**, **API key setup**, **Home widgets**, and **Voice assistant** guides plus a compact one-tap **Set up** shortcut when no API key is configured.
+- **New Goal Crash Fix:** Added `4 days` to the Timeline dropdown so the **Exam prep** starter chip works smoothly.
 
 ## Core Features
 
-- **Rebuilt Exact Notifications:** High-importance channel (`agentx_reminders_v2`), `AlarmManager.setAlarmClock`, `BootReceiver` rescheduling, professional tailored alerts, and **Add to calendar** on every task
-- **Detailed Action Guides & Swipes:** Tap any task for `Action Guide & Resources`; swipe right to complete/reopen; instant swipe-left delete with **Undo**; long-press / three-dots delete with confirmation
-- **Adaptive Productivity Insights & A4 PDF Export:** Completion analytics on **Activity** and styled mission PDF reports
-- **Direct API Key Setup Link:** **Get your Gemini API key** link directly below **Test Connection** inside Settings
+- **Gemini 3.5 Flash-Lite & Clean Error Handling:** Fast primary model with automatic fallbacks and clear HTTP 404 / offline-fallback notices
+- **On-Change & Hourly Auto-Backup + Restore-First Startup:** Updates `Downloads/AgentX/agentx_backup.json` within 2 seconds of changes and hourly in place; shows **Backup Found → Restore My Data** before asking your name on fresh installs; keeps `agentx_state.json` (including your Gemini API key) covered by Android Auto Backup while excluding plain-text keys from portable JSON files
+- **Cleanly Organized Settings & Streamlined New Goal Sheet:** 4 grouped Settings sections, collapsible **Built-in Tools**, 1-tap starter chips, and collapsible **Personalize plan**
+- **Detailed Action Guides, Swipes & A4 PDF Export:** Tap any task for `Action Guide & Resources`, swipe right to complete, instant swipe-left delete with **Undo**, and styled PDF mission reports
 
 ## Build From Source
 

@@ -13,6 +13,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.provider.CalendarContract
@@ -20,6 +21,7 @@ import android.provider.DocumentsContract
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.text.TextPaint
+import android.util.Base64
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -39,22 +41,64 @@ class MainActivity : FlutterActivity() {
     private val channelName = "agentx/platform"
     private val pickBackupRequestCode = 4401
     private val voiceInputRequestCode = 4403
+    private val micPermissionRequestCode = 4404
     private var pendingRestoreResult: MethodChannel.Result? = null
     private var pendingVoiceResult: MethodChannel.Result? = null
+    private var pendingMicPermResult: MethodChannel.Result? = null
+    private var mediaRecorder: MediaRecorder? = null
+    private var voiceRecordingFile: File? = null
+    private var pendingLaunchAction: Map<String, String>? = null
+
+    private fun captureLaunchIntent(intent: Intent?) {
+        val action = intent?.getStringExtra("open_action")?.trim().orEmpty()
+        if (action.isEmpty()) return
+        val payload = mutableMapOf("action" to action)
+        intent?.getStringExtra("open_task_id")?.takeIf { it.isNotBlank() }?.let {
+            payload["taskId"] = it
+        }
+        intent?.getStringExtra("open_mission_id")?.takeIf { it.isNotBlank() }?.let {
+            payload["missionId"] = it
+        }
+        pendingLaunchAction = payload
+        // Clear so rotating the screen doesn't re-trigger the deep link
+        intent?.removeExtra("open_action")
+        intent?.removeExtra("open_task_id")
+        intent?.removeExtra("open_mission_id")
+    }
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        captureLaunchIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureLaunchIntent(intent)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        captureLaunchIntent(intent)
         ReminderReceiver.ensureChannel(this)
         BackupReceiver.scheduleHourly(this)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "consumePendingLaunchAction" -> {
+                        val action = pendingLaunchAction
+                        pendingLaunchAction = null
+                        result.success(action)
+                    }
+
                     "saveState" -> {
                         try {
                             val data = call.argument<String>("data") ?: "{}"
                             val file = File(filesDir, "agentx_state.json")
                             file.writeText(data, Charsets.UTF_8)
+                            AgentXMissionsWidget.updateAll(this)
+                            AgentXTasksWidget.updateAll(this)
                             result.success(true)
                         } catch (e: Exception) {
                             result.error("SAVE_ERROR", e.message, null)
@@ -459,9 +503,129 @@ class MainActivity : FlutterActivity() {
                         }
                     }
 
+                    "startVoiceRecording" -> {
+                        if (ContextCompat.checkSelfPermission(
+                                this,
+                                Manifest.permission.RECORD_AUDIO
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            pendingMicPermResult?.success("denied")
+                            pendingMicPermResult = result
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf(Manifest.permission.RECORD_AUDIO),
+                                micPermissionRequestCode
+                            )
+                        } else {
+                            result.success(beginAudioRecording())
+                        }
+                    }
+
+                    "stopVoiceRecording" -> {
+                        try {
+                            val b64 = finishAudioRecording()
+                            result.success(b64)
+                        } catch (e: Exception) {
+                            discardAudioRecording()
+                            result.error("REC_STOP_ERROR", e.message, null)
+                        }
+                    }
+
+                    "cancelVoiceRecording" -> {
+                        discardAudioRecording()
+                        result.success(true)
+                    }
+
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun beginAudioRecording(): String {
+        discardAudioRecording()
+        return try {
+            val outFile = File(cacheDir, "agentx_voice_cmd.m4a")
+            if (outFile.exists()) outFile.delete()
+            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(this)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+            recorder.apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setAudioSamplingRate(16000)
+                setAudioEncodingBitRate(32000)
+                setAudioChannels(1)
+                setOutputFile(outFile.absolutePath)
+                prepare()
+                start()
+            }
+            mediaRecorder = recorder
+            voiceRecordingFile = outFile
+            "started"
+        } catch (_: Exception) {
+            discardAudioRecording()
+            "error"
+        }
+    }
+
+    private fun finishAudioRecording(): String? {
+        val recorder = mediaRecorder ?: return null
+        val file = voiceRecordingFile
+        mediaRecorder = null
+        voiceRecordingFile = null
+        try {
+            recorder.stop()
+        } catch (_: Exception) {
+            // Short tap (<200ms) can throw RuntimeException on stop
+            try { recorder.release() } catch (_: Exception) {}
+            file?.delete()
+            return null
+        }
+        try { recorder.release() } catch (_: Exception) {}
+        if (file == null || !file.exists() || file.length() < 256L) {
+            file?.delete()
+            return null
+        }
+        val bytes = file.readBytes()
+        file.delete()
+        return Base64.encodeToString(bytes, Base64.NO_WRAP)
+    }
+
+    private fun discardAudioRecording() {
+        val recorder = mediaRecorder
+        mediaRecorder = null
+        if (recorder != null) {
+            try { recorder.stop() } catch (_: Exception) {}
+            try { recorder.release() } catch (_: Exception) {}
+        }
+        voiceRecordingFile?.delete()
+        voiceRecordingFile = null
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == micPermissionRequestCode) {
+            val callback = pendingMicPermResult ?: return
+            pendingMicPermResult = null
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                callback.success(beginAudioRecording())
+            } else {
+                callback.success("denied")
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        discardAudioRecording()
+        super.onDestroy()
     }
 
     @Deprecated("Deprecated in Java")

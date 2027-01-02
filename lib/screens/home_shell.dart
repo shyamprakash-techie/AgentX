@@ -18,12 +18,16 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _tab = 0;
   int _executeSection = 0; // 0 = Checklist, 1 = Plan & Tools, 2 = Report
   bool _loading = true;
   bool _busy = false;
   bool _voiceActive = false;
+  bool _voiceRecording = false;
+  bool _voiceThinking = false;
+  int _voiceElapsedSec = 0;
+  Timer? _voiceTimer;
   bool _backingUp = false;
   String _themeId = 'dark';
   bool get _isDarkTheme => resolveAgentXTheme(_themeId).isDark;
@@ -82,7 +86,74 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _bootstrap();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !_loading) {
+      _syncFromDiskAndHandleLaunch();
+    }
+  }
+
+  Future<void> _syncFromDiskAndHandleLaunch() async {
+    final raw = await PlatformBridge.loadState();
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final missionsJson = decoded['missions'] as List<dynamic>? ?? [];
+        final updatedMissions = missionsJson
+            .map((e) => Mission.fromJson(e as Map<String, dynamic>))
+            .toList();
+        final updatedSelected = decoded['selectedMissionId'] as String?;
+        if (mounted) {
+          setState(() {
+            _missions = updatedMissions;
+            _selectedMissionId = updatedSelected;
+          });
+        }
+      } catch (_) {}
+    }
+    await _handlePendingLaunchAction();
+  }
+
+  Future<void> _handlePendingLaunchAction() async {
+    final action = await PlatformBridge.consumePendingLaunchAction();
+    if (!mounted || action == null) return;
+    final kind = action['action'];
+
+    if (kind == 'open_task') {
+      final taskId = action['taskId'] ?? '';
+      if (taskId.isEmpty) return;
+      for (final m in _missions) {
+        for (final t in m.tasks) {
+          if (t.id == taskId) {
+            setState(() {
+              _selectedMissionId = m.id;
+              _executeSection = 0;
+            });
+            _goToTab(1);
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _openStepDetailSheet(m, t);
+            });
+            return;
+          }
+        }
+      }
+      _toast('That reminder task is no longer in your missions.');
+    } else if (kind == 'open_mission') {
+      final missionId = action['missionId'] ?? '';
+      if (missionId.isEmpty) return;
+      final exists = _missions.any((m) => m.id == missionId);
+      if (exists) {
+        setState(() {
+          _selectedMissionId = missionId;
+          _executeSection = 0;
+        });
+        _goToTab(1);
+      }
+    }
   }
 
   Future<void> _bootstrap() async {
@@ -155,6 +226,11 @@ class _HomeShellState extends State<HomeShell> {
           if (mounted) _maybePromptNotificationPermission();
         });
       }
+      if (_userName.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _handlePendingLaunchAction();
+        });
+      }
       // Keep local backup fresh on startup when existing user data is present
       if (_autoDailyBackup && (_userName.isNotEmpty || _missions.isNotEmpty)) {
         if (_lastBackupDate != _todayKey() || _lastBackupLabel.isEmpty) {
@@ -166,7 +242,10 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _backupDebounce?.cancel();
+    _voiceTimer?.cancel();
+    if (_voiceRecording) PlatformBridge.cancelVoiceRecording();
     _lockPageSwipe.dispose();
     _pageCtrl.dispose();
     _nameCtrl.dispose();
@@ -223,21 +302,26 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _openHelpAssistantSheet() async {
     final qCtrl = TextEditingController();
+    final needsKey = _geminiKey.trim().isEmpty;
     final messages = <({bool isUser, String text})>[
       (
         isUser: false,
-        text:
-            'Hi${_userName.isNotEmpty ? ' $_userName' : ''}! Ask me anything about AgentX — swipe gestures, voice goals, reminders, Google Drive backup, PDF reports, or API key setup.',
+        text: needsKey
+            ? 'Hi${_userName.isNotEmpty ? ' $_userName' : ''}! I can walk you through AgentX step by step — even before you add an API key. Tap "API key setup" or "Getting started" below, or ask me anything!'
+            : 'Hi${_userName.isNotEmpty ? ' $_userName' : ''}! Ask me anything about AgentX — voice assistant, home screen widgets, swipe gestures, reminders, backup, or themes.',
       ),
     ];
     bool answering = false;
     const quickTopics = [
-      'Swipe gestures',
-      'Voice goals',
-      'Google Drive backup',
-      'Reminders',
+      'Getting started',
       'API key setup',
+      'Home widgets',
+      'Voice assistant',
+      'Swipe gestures',
+      'Reminders',
+      'Backup & restore',
       'PDF report',
+      'Themes',
     ];
 
     await showModalBottomSheet<void>(
@@ -340,6 +424,64 @@ class _HomeShellState extends State<HomeShell> {
                       }).toList(),
                     ),
                   ),
+                  if (needsKey) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AgentXColors.cyan.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: AgentXColors.cyan.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.key_rounded,
+                            size: 16,
+                            color: AgentXColors.cyan,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'No AI key set up yet — unlock voice & custom plans',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: AgentXColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              foregroundColor: AgentXColors.cyan,
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                            ),
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              _openGeminiKeyDialog();
+                            },
+                            child: const Text(
+                              'Set up',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   Expanded(
                     child: ListView.builder(
@@ -1015,38 +1157,121 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _runVoiceAutomation() async {
-    if (_voiceActive || _busy) return;
-    setState(() => _voiceActive = true);
-    try {
-      await _executeVoiceAutomation();
-    } finally {
-      if (mounted) setState(() => _voiceActive = false);
+    if (_busy || _voiceThinking) return;
+    if (_voiceRecording) {
+      await _finishVoiceRecording();
+      return;
+    }
+    if (_geminiKey.trim().isEmpty) {
+      _toast('Add an AI key in Settings → AI Planner to use the voice assistant.');
+      _openGeminiKeyDialog();
+      return;
+    }
+
+    final status = await PlatformBridge.startVoiceRecording();
+    if (!mounted) return;
+    if (status == 'denied') {
+      _toast('Allow microphone permission to talk to the AgentX assistant.');
+      return;
+    }
+    if (status != 'started') {
+      _toast('Could not start microphone recording on this device.');
+      return;
+    }
+
+    _voiceTimer?.cancel();
+    setState(() {
+      _voiceActive = true;
+      _voiceRecording = true;
+      _voiceThinking = false;
+      _voiceElapsedSec = 0;
+    });
+    _voiceTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !_voiceRecording) return;
+      setState(() => _voiceElapsedSec++);
+      if (_voiceElapsedSec >= 60) {
+        _finishVoiceRecording();
+      }
+    });
+  }
+
+  Future<void> _cancelVoiceRecording() async {
+    _voiceTimer?.cancel();
+    _voiceTimer = null;
+    await PlatformBridge.cancelVoiceRecording();
+    if (mounted) {
+      setState(() {
+        _voiceRecording = false;
+        _voiceThinking = false;
+        _voiceActive = false;
+        _voiceElapsedSec = 0;
+      });
     }
   }
 
-  Future<void> _executeVoiceAutomation() async {
-    String? spoken;
-    try {
-      spoken = await PlatformBridge.listenForSpeech(
-        prompt: 'Speak any command or multi-step instruction...',
-      );
-    } on PlatformException {
-      _toast('Voice input is unavailable on this device.');
-      return;
-    }
-    if (!mounted) return;
-    if (spoken == null || spoken.trim().length < 2) {
-      _toast('No instruction heard. Tap the orb to try again.');
-      return;
-    }
+  Future<void> _finishVoiceRecording() async {
+    if (!_voiceRecording) return;
+    _voiceTimer?.cancel();
+    _voiceTimer = null;
+    setState(() {
+      _voiceRecording = false;
+      _voiceThinking = true;
+      _voiceActive = true;
+    });
 
-    final commands = await AgentXEngine.interpretVoiceCommands(
-      spoken,
-      geminiApiKey: _geminiKey,
-      missionTitles: _missions.map((m) => m.title).toList(),
-      activeTaskTitles:
-          _activeMission?.tasks.map((t) => t.title).toList() ?? const [],
-    );
+    try {
+      final audioBase64 = await PlatformBridge.stopVoiceRecording();
+      if (!mounted) return;
+      if (audioBase64 == null || audioBase64.isEmpty) {
+        _toast('Recording was too short. Hold and speak naturally, then tap Send.');
+        return;
+      }
+
+      final result = await AgentXEngine.interpretVoiceAudioCommands(
+        audioBase64: audioBase64,
+        geminiApiKey: _geminiKey,
+        userName: _userName,
+        missionTitles: _missions.map((m) => m.title).toList(),
+        activeTaskTitles:
+            _activeMission?.tasks.map((t) => t.title).toList() ?? const [],
+      );
+      if (!mounted) return;
+
+      if (result.error != null) {
+        _toast(result.error!);
+        return;
+      }
+      if (result.commands.isEmpty) {
+        _toast(
+          result.reply.isNotEmpty
+              ? result.reply
+              : 'I couldn\'t catch a command. Please try again.',
+        );
+        return;
+      }
+
+      await _executeVoiceCommands(
+        result.commands,
+        assistantReply: result.reply,
+        transcript: result.transcript,
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _voiceThinking = false;
+          _voiceRecording = false;
+          _voiceActive = false;
+          _voiceElapsedSec = 0;
+        });
+      }
+    }
+  }
+
+  Future<void> _executeVoiceCommands(
+    List<VoiceCommand> commands, {
+    String assistantReply = '',
+    String transcript = '',
+  }) async {
     if (!mounted || commands.isEmpty) return;
 
     final summaries = <String>[];
@@ -1236,7 +1461,8 @@ class _HomeShellState extends State<HomeShell> {
             break;
           }
           final title =
-              cmd.query.trim().isNotEmpty ? cmd.query.trim() : spoken.trim();
+              cmd.query.trim().isNotEmpty ? cmd.query.trim() : transcript.trim();
+          if (title.isEmpty) break;
           AgentXEngine.addCustomTask(
             mission,
             title: title,
@@ -1345,9 +1571,13 @@ class _HomeShellState extends State<HomeShell> {
 
         case 'create_mission':
         default:
+          final goalText = cmd.query.trim().isNotEmpty
+              ? cmd.query.trim()
+              : transcript.trim();
+          if (goalText.isEmpty) break;
           setState(() => _busy = true);
           final res = await AgentXEngine.createMissionWithFeedback(
-            goal: cmd.query.isNotEmpty ? cmd.query : spoken.trim(),
+            goal: goalText,
             horizonDays: cmd.horizonDays,
             dailyMinutes: cmd.dailyMinutes,
             skillLevel: cmd.skillLevel,
@@ -1371,10 +1601,16 @@ class _HomeShellState extends State<HomeShell> {
       }
     }
 
-    if (mounted && summaries.length > 1) {
+    if (!mounted) return;
+    if (assistantReply.isNotEmpty) {
+      _toast(
+        transcript.isNotEmpty
+            ? '“$transcript” — $assistantReply'
+            : assistantReply,
+      );
+    } else if (summaries.length > 1) {
       _toast('Done (${summaries.length}): ${summaries.join(" · ")}');
-    } else if (mounted &&
-        summaries.length == 1 &&
+    } else if (summaries.length == 1 &&
         commands.first.action == 'create_mission') {
       _toast('Created mission: ${summaries.first}');
     }
@@ -1542,7 +1778,7 @@ class _HomeShellState extends State<HomeShell> {
                                     AgentXEngine.parseVoiceGoal(spoken);
                                 setSheetState(() {
                                   goalCtrl.text = parsed.goal;
-                                  days = [1, 2, 3, 5, 7, 14].reduce((a, b) =>
+                                  days = [1, 2, 3, 4, 5, 7, 14].reduce((a, b) =>
                                       (a - parsed.horizonDays).abs() <=
                                               (b - parsed.horizonDays).abs()
                                           ? a
@@ -1629,7 +1865,7 @@ class _HomeShellState extends State<HomeShell> {
                                 size: 18,
                                 color: AgentXColors.textMuted,
                               ),
-                              items: [1, 2, 3, 5, 7, 14]
+                              items: [1, 2, 3, 4, 5, 7, 14]
                                   .map((d) => DropdownMenuItem(
                                         value: d,
                                         child: Text(
@@ -3132,6 +3368,109 @@ class _HomeShellState extends State<HomeShell> {
             ),
             if (_busy)
               const AgentXLoadingOverlay(),
+            if (_voiceRecording || _voiceThinking)
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 84,
+                child: Center(
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AgentXColors.card,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: AgentXColors.cyan.withValues(alpha: 0.65),
+                        width: 1.3,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(
+                            alpha: AgentXColors.isDark ? 0.45 : 0.14,
+                          ),
+                          blurRadius: 18,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      children: [
+                        AgentXPulseDots(
+                          size: 6,
+                          color: AgentXColors.cyan,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _voiceThinking
+                                    ? 'Understanding your voice...'
+                                    : 'Listening... ${_voiceElapsedSec ~/ 60}:${(_voiceElapsedSec % 60).toString().padLeft(2, '0')}',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AgentXColors.textPrimary,
+                                ),
+                              ),
+                              Text(
+                                _voiceThinking
+                                    ? 'AgentX Assistant is running your request'
+                                    : 'Speak any action or goal, then tap Send',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: AgentXColors.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (_voiceRecording) ...[
+                          IconButton(
+                            tooltip: 'Cancel recording',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _cancelVoiceRecording,
+                            icon: Icon(
+                              Icons.close_rounded,
+                              size: 20,
+                              color: AgentXColors.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AgentXColors.cyan,
+                              foregroundColor: AgentXColors.onAccent,
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 8,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            onPressed: _finishVoiceRecording,
+                            child: const Text(
+                              'Send',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
