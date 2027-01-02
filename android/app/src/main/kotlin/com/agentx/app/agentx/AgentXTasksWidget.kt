@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Paint
 import android.os.Build
 import android.view.View
 import android.widget.RemoteViews
@@ -19,9 +20,11 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Widget 2 (Interactive): Focused view of ONE specific mission's progress and
- * next 3 pending tasks. Tap any task row to mark it completed directly from the
- * home screen, or tap "Next ›" to cycle which mission is displayed.
+ * Widget 2 (Interactive): Focused view of ONE user-selected mission and its tasks.
+ * - Tap "Edit" to pick the exact mission AND optionally up to 3 specific tasks.
+ * - Tap any task row to toggle completed ↔ pending directly from the home screen.
+ * - Tap "Pending"/"All" to switch view mode, "Undo" to revert last completion,
+ *   "Next ›" to cycle missions, or "Refresh" to reload state.
  */
 class AgentXTasksWidget : AppWidgetProvider() {
 
@@ -37,25 +40,72 @@ class AgentXTasksWidget : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
+        val widgetId = intent.getIntExtra(
+            AppWidgetManager.EXTRA_APPWIDGET_ID,
+            AppWidgetManager.INVALID_APPWIDGET_ID
+        )
         when (intent.action) {
             ACTION_CYCLE_MISSION -> {
-                val widgetId = intent.getIntExtra(
-                    AppWidgetManager.EXTRA_APPWIDGET_ID,
-                    AppWidgetManager.INVALID_APPWIDGET_ID
-                )
                 if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
                     cycleMission(context, widgetId)
                     updateWidget(context, AppWidgetManager.getInstance(context), widgetId)
                 }
             }
-            ACTION_COMPLETE_TASK -> {
+            ACTION_TOGGLE_TASK -> {
                 val taskId = intent.getStringExtra(EXTRA_TASK_ID) ?: return
                 val missionId = intent.getStringExtra(EXTRA_MISSION_ID) ?: ""
-                if (completeTaskInState(context, missionId, taskId)) {
-                    ReminderReceiver.cancelAlarm(context, taskId)
+                val result = toggleTaskInState(context, missionId, taskId)
+                if (result != null) {
+                    val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    if (result.markedDone) {
+                        ReminderReceiver.cancelAlarm(context, taskId)
+                        if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                            prefs.putString("$KEY_UNDO_MISSION$widgetId", result.missionId)
+                            prefs.putString("$KEY_UNDO_TASK$widgetId", taskId)
+                        }
+                    } else {
+                        rescheduleIfFuture(context, result)
+                        if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                            prefs.remove("$KEY_UNDO_MISSION$widgetId")
+                            prefs.remove("$KEY_UNDO_TASK$widgetId")
+                        }
+                    }
+                    prefs.apply()
                     AgentXMissionsWidget.updateAll(context)
                     updateAll(context)
                 }
+            }
+            ACTION_TOGGLE_FILTER -> {
+                if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                    val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    val nextAll = !sp.getBoolean("$KEY_FILTER_PREFIX$widgetId", false)
+                    sp.edit()
+                        .putBoolean("$KEY_FILTER_PREFIX$widgetId", nextAll)
+                        .remove("$KEY_TASKS_PREFIX$widgetId")
+                        .apply()
+                    updateWidget(context, AppWidgetManager.getInstance(context), widgetId)
+                }
+            }
+            ACTION_UNDO_LAST -> {
+                if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                    val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    val undoMission = sp.getString("$KEY_UNDO_MISSION$widgetId", "") ?: ""
+                    val undoTask = sp.getString("$KEY_UNDO_TASK$widgetId", "") ?: ""
+                    if (undoTask.isNotEmpty()) {
+                        val res = toggleTaskInState(context, undoMission, undoTask, forceReopen = true)
+                        if (res != null) rescheduleIfFuture(context, res)
+                    }
+                    sp.edit()
+                        .remove("$KEY_UNDO_MISSION$widgetId")
+                        .remove("$KEY_UNDO_TASK$widgetId")
+                        .apply()
+                    AgentXMissionsWidget.updateAll(context)
+                    updateAll(context)
+                }
+            }
+            ACTION_REFRESH -> {
+                AgentXMissionsWidget.updateAll(context)
+                updateAll(context)
             }
         }
     }
@@ -64,17 +114,48 @@ class AgentXTasksWidget : AppWidgetProvider() {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
         for (id in appWidgetIds) {
             prefs.remove("$KEY_MISSION_PREFIX$id")
+            prefs.remove("$KEY_TASKS_PREFIX$id")
+            prefs.remove("$KEY_FILTER_PREFIX$id")
+            prefs.remove("$KEY_UNDO_MISSION$id")
+            prefs.remove("$KEY_UNDO_TASK$id")
         }
         prefs.apply()
     }
 
     companion object {
+        const val PREFS = "agentx_tasks_widget_prefs"
+        const val KEY_MISSION_PREFIX = "mission_id_"
+        const val KEY_TASKS_PREFIX = "task_ids_"
+
+        private const val KEY_FILTER_PREFIX = "filter_all_"
+        private const val KEY_UNDO_MISSION = "undo_mission_"
+        private const val KEY_UNDO_TASK = "undo_task_"
+
         private const val ACTION_CYCLE_MISSION = "com.agentx.app.agentx.ACTION_CYCLE_MISSION"
-        private const val ACTION_COMPLETE_TASK = "com.agentx.app.agentx.ACTION_COMPLETE_TASK"
+        private const val ACTION_TOGGLE_TASK = "com.agentx.app.agentx.ACTION_TOGGLE_TASK"
+        private const val ACTION_TOGGLE_FILTER = "com.agentx.app.agentx.ACTION_TOGGLE_FILTER"
+        private const val ACTION_UNDO_LAST = "com.agentx.app.agentx.ACTION_UNDO_LAST"
+        private const val ACTION_REFRESH = "com.agentx.app.agentx.ACTION_REFRESH"
         private const val EXTRA_TASK_ID = "task_id"
         private const val EXTRA_MISSION_ID = "mission_id"
-        private const val PREFS = "agentx_tasks_widget_prefs"
-        private const val KEY_MISSION_PREFIX = "mission_id_"
+
+        private data class ToggleResult(
+            val missionId: String,
+            val missionTitle: String,
+            val taskId: String,
+            val taskTitle: String,
+            val markedDone: Boolean,
+            val dueAtIso: String,
+            val reminderTitle: String?,
+            val reminderBody: String?,
+        )
+
+        private data class TaskRow(
+            val id: String,
+            val title: String,
+            val meta: String,
+            val done: Boolean,
+        )
 
         fun updateAll(context: Context) {
             try {
@@ -95,66 +176,112 @@ class AgentXTasksWidget : AppWidgetProvider() {
             return sdf.format(Date())
         }
 
-        private fun completeTaskInState(context: Context, missionId: String, taskId: String): Boolean {
+        private fun rescheduleIfFuture(context: Context, res: ToggleResult) {
+            if (res.dueAtIso.isBlank()) return
+            val triggerMs = ReminderReceiver.parseIsoToMillis(res.dueAtIso) ?: return
+            if (triggerMs <= System.currentTimeMillis() + 1000L) return
+            ReminderReceiver.scheduleAlarm(
+                context = context,
+                taskId = res.taskId,
+                taskTitle = res.taskTitle,
+                missionTitle = res.missionTitle,
+                triggerAtMs = triggerMs,
+                notifTitle = res.reminderTitle,
+                notifBody = res.reminderBody,
+            )
+        }
+
+        private fun toggleTaskInState(
+            context: Context,
+            missionId: String,
+            taskId: String,
+            forceReopen: Boolean = false
+        ): ToggleResult? {
             return try {
                 val stateFile = File(context.filesDir, "agentx_state.json")
-                if (!stateFile.exists()) return false
+                if (!stateFile.exists()) return null
                 val root = JSONObject(stateFile.readText(Charsets.UTF_8))
-                val missions = root.optJSONArray("missions") ?: return false
-                var changed = false
+                val missions = root.optJSONArray("missions") ?: return null
 
                 for (i in 0 until missions.length()) {
                     val m = missions.optJSONObject(i) ?: continue
-                    if (missionId.isNotEmpty() && m.optString("id") != missionId) continue
+                    val curMissionId = m.optString("id", "")
+                    if (missionId.isNotEmpty() && curMissionId != missionId) continue
+                    val missionTitle = m.optString("title", "AgentX")
                     val tasks = m.optJSONArray("tasks") ?: continue
                     for (j in 0 until tasks.length()) {
                         val t = tasks.optJSONObject(j) ?: continue
                         if (t.optString("id") == taskId) {
-                            t.put("status", "verified")
-                            t.put("attempts", t.optInt("attempts", 0) + 1)
-                            t.put(
-                                "verification",
-                                JSONObject().apply {
-                                    put("verified", true)
-                                    put("summary", "Completed from AgentX home screen widget.")
-                                    put(
-                                        "checks",
-                                        JSONArray().put(
-                                            JSONObject().apply {
-                                                put("name", "Home Widget Check")
-                                                put("passed", true)
-                                                put("detail", "Marked done directly from widget.")
-                                            }
-                                        )
-                                    )
-                                    put("checkedAt", nowIsoUtc())
-                                }
-                            )
+                            val currentStatus = t.optString("status", "pending")
+                            val wasDone = currentStatus == "verified" || currentStatus == "completed"
+                            val markDone = if (forceReopen) false else !wasDone
+                            if (forceReopen && !wasDone) return null
+
+                            val taskTitle = t.optString("title", "Task")
                             val logs = m.optJSONArray("logs") ?: JSONArray()
                             val stamp = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-                            logs.put(
-                                0,
-                                JSONObject().apply {
-                                    put("id", "log_w_${System.currentTimeMillis()}")
-                                    put("stage", "VERIFY")
-                                    put("timestamp", stamp)
-                                    put("message", "Completed from home widget: ${t.optString("title", "Task")}")
-                                }
-                            )
+
+                            if (markDone) {
+                                t.put("status", "verified")
+                                t.put("attempts", t.optInt("attempts", 0) + 1)
+                                t.put(
+                                    "verification",
+                                    JSONObject().apply {
+                                        put("verified", true)
+                                        put("summary", "Completed from AgentX home screen widget.")
+                                        put(
+                                            "checks",
+                                            JSONArray().put(
+                                                JSONObject().apply {
+                                                    put("name", "Home Widget Check")
+                                                    put("passed", true)
+                                                    put("detail", "Marked done directly from widget.")
+                                                }
+                                            )
+                                        )
+                                        put("checkedAt", nowIsoUtc())
+                                    }
+                                )
+                                logs.put(
+                                    0,
+                                    JSONObject().apply {
+                                        put("id", "log_w_${System.currentTimeMillis()}")
+                                        put("stage", "VERIFY")
+                                        put("timestamp", stamp)
+                                        put("message", "Completed from home widget: $taskTitle")
+                                    }
+                                )
+                            } else {
+                                t.put("status", "pending")
+                                t.remove("verification")
+                                logs.put(
+                                    0,
+                                    JSONObject().apply {
+                                        put("id", "log_wu_${System.currentTimeMillis()}")
+                                        put("stage", "EXECUTE")
+                                        put("timestamp", stamp)
+                                        put("message", "Reopened from home widget: $taskTitle")
+                                    }
+                                )
+                            }
                             m.put("logs", logs)
-                            changed = true
-                            break
+                            stateFile.writeText(root.toString(), Charsets.UTF_8)
+                            return ToggleResult(
+                                missionId = curMissionId,
+                                missionTitle = missionTitle,
+                                taskId = taskId,
+                                taskTitle = taskTitle,
+                                markedDone = markDone,
+                                dueAtIso = t.optString("dueAtIso", ""),
+                                reminderTitle = t.optString("reminderTitle").takeIf { it.isNotBlank() },
+                                reminderBody = t.optString("reminderBody").takeIf { it.isNotBlank() },
+                            )
                         }
                     }
-                    if (changed) break
                 }
-
-                if (changed) {
-                    stateFile.writeText(root.toString(), Charsets.UTF_8)
-                }
-                changed
+                null
             } catch (_: Exception) {
-                false
+                null
             }
         }
 
@@ -176,7 +303,12 @@ class AgentXTasksWidget : AppWidgetProvider() {
                     }
                 }
                 val next = missions.optJSONObject((idx + 1) % missions.length()) ?: return
-                prefs.edit().putString("$KEY_MISSION_PREFIX$appWidgetId", next.optString("id")).apply()
+                prefs.edit()
+                    .putString("$KEY_MISSION_PREFIX$appWidgetId", next.optString("id"))
+                    .remove("$KEY_TASKS_PREFIX$appWidgetId")
+                    .remove("$KEY_UNDO_MISSION$appWidgetId")
+                    .remove("$KEY_UNDO_TASK$appWidgetId")
+                    .apply()
             } catch (_: Exception) {
                 // Ignore safely
             }
@@ -188,13 +320,19 @@ class AgentXTasksWidget : AppWidgetProvider() {
             appWidgetId: Int
         ) {
             val views = RemoteViews(context.packageName, R.layout.widget_agentx_tasks)
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val pinnedId = prefs.getString("$KEY_MISSION_PREFIX$appWidgetId", null)
+            val pinnedTasksCsv = prefs.getString("$KEY_TASKS_PREFIX$appWidgetId", "") ?: ""
+            val pinnedTaskIds = pinnedTasksCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            val filterAll = prefs.getBoolean("$KEY_FILTER_PREFIX$appWidgetId", false)
+            val undoTaskId = prefs.getString("$KEY_UNDO_TASK$appWidgetId", "") ?: ""
 
             var themeId = "dark"
             var missionCount = 0
             var activeId = ""
             var activeTitle = ""
             var percent = 0
-            val pendingTasks = mutableListOf<Triple<String, String, String>>() // id, title, day
+            val displayedTasks = mutableListOf<TaskRow>()
 
             try {
                 val stateFile = File(context.filesDir, "agentx_state.json")
@@ -202,8 +340,6 @@ class AgentXTasksWidget : AppWidgetProvider() {
                     val root = JSONObject(stateFile.readText(Charsets.UTF_8))
                     themeId = root.optString("themeMode", "dark")
                     val defaultSelectedId = root.optString("selectedMissionId", "")
-                    val pinnedId = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .getString("$KEY_MISSION_PREFIX$appWidgetId", null)
                     val targetId = if (!pinnedId.isNullOrEmpty()) pinnedId else defaultSelectedId
 
                     val missions = root.optJSONArray("missions") ?: JSONArray()
@@ -223,21 +359,37 @@ class AgentXTasksWidget : AppWidgetProvider() {
                             val tasks = active.optJSONArray("tasks") ?: JSONArray()
                             val total = tasks.length()
                             var done = 0
+                            val byId = linkedMapOf<String, TaskRow>()
+                            val allRows = mutableListOf<TaskRow>()
+                            val pendingRows = mutableListOf<TaskRow>()
+
                             for (i in 0 until total) {
                                 val t = tasks.optJSONObject(i) ?: continue
                                 val st = t.optString("status", "pending")
-                                if (st == "verified" || st == "completed") {
-                                    done++
-                                } else if (pendingTasks.size < 3) {
-                                    val tId = t.optString("id", "")
-                                    val title = t.optString("title", "").trim()
-                                    val day = t.optString("dayLabel", "").trim()
-                                    if (tId.isNotEmpty() && title.isNotEmpty()) {
-                                        pendingTasks.add(Triple(tId, title, day))
-                                    }
+                                val isDone = st == "verified" || st == "completed"
+                                if (isDone) done++
+                                val tId = t.optString("id", "").trim()
+                                val title = t.optString("title", "").trim()
+                                val day = t.optString("dayLabel", "").trim()
+                                if (tId.isNotEmpty() && title.isNotEmpty()) {
+                                    val row = TaskRow(tId, title, day, isDone)
+                                    byId[tId] = row
+                                    allRows.add(row)
+                                    if (!isDone) pendingRows.add(row)
                                 }
                             }
                             percent = if (total == 0) 0 else ((done * 100f) / total).toInt().coerceIn(0, 100)
+
+                            if (pinnedTaskIds.isNotEmpty()) {
+                                for (id in pinnedTaskIds) {
+                                    val row = byId[id] ?: continue
+                                    if (displayedTasks.size < 3) displayedTasks.add(row)
+                                }
+                            }
+                            if (displayedTasks.isEmpty()) {
+                                val source = if (filterAll) allRows else pendingRows
+                                displayedTasks.addAll(source.take(3))
+                            }
                         }
                     }
                 }
@@ -249,11 +401,28 @@ class AgentXTasksWidget : AppWidgetProvider() {
             views.setInt(R.id.tasks_widget_root, "setBackgroundResource", palette.bgRes)
             views.setImageViewResource(R.id.tasks_widget_dot_header, palette.dotRes)
             views.setTextColor(R.id.tasks_widget_brand, palette.accent)
+            views.setTextColor(R.id.tasks_widget_config, palette.textMuted)
             views.setTextColor(R.id.tasks_widget_switch, palette.textSecondary)
             views.setViewVisibility(
                 R.id.tasks_widget_switch,
                 if (missionCount > 1) View.VISIBLE else View.GONE
             )
+
+            // Quick action strip styling
+            views.setTextViewText(
+                R.id.tasks_widget_action_filter,
+                if (pinnedTaskIds.isNotEmpty()) "Pinned" else if (filterAll) "All" else "Pending"
+            )
+            views.setTextColor(
+                R.id.tasks_widget_action_filter,
+                if (filterAll || pinnedTaskIds.isNotEmpty()) palette.accent else palette.textMuted
+            )
+            views.setTextColor(R.id.tasks_widget_action_undo, palette.accent)
+            views.setViewVisibility(
+                R.id.tasks_widget_action_undo,
+                if (undoTaskId.isNotEmpty()) View.VISIBLE else View.INVISIBLE
+            )
+            views.setTextColor(R.id.tasks_widget_action_refresh, palette.textMuted)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 views.setColorStateList(
@@ -283,38 +452,61 @@ class AgentXTasksWidget : AppWidgetProvider() {
                 views.setProgressBar(R.id.tasks_widget_progress, 100, percent, false)
 
                 val rowIds = arrayOf(
-                    intArrayOf(R.id.tasks_widget_t1_row, R.id.tasks_widget_t1_dot, R.id.tasks_widget_t1_title, R.id.tasks_widget_t1_meta),
-                    intArrayOf(R.id.tasks_widget_t2_row, R.id.tasks_widget_t2_dot, R.id.tasks_widget_t2_title, R.id.tasks_widget_t2_meta),
-                    intArrayOf(R.id.tasks_widget_t3_row, R.id.tasks_widget_t3_dot, R.id.tasks_widget_t3_title, R.id.tasks_widget_t3_meta),
+                    intArrayOf(R.id.tasks_widget_t1_row, R.id.tasks_widget_t1_check, R.id.tasks_widget_t1_title, R.id.tasks_widget_t1_meta),
+                    intArrayOf(R.id.tasks_widget_t2_row, R.id.tasks_widget_t2_check, R.id.tasks_widget_t2_title, R.id.tasks_widget_t2_meta),
+                    intArrayOf(R.id.tasks_widget_t3_row, R.id.tasks_widget_t3_check, R.id.tasks_widget_t3_title, R.id.tasks_widget_t3_meta),
                 )
                 for (i in rowIds.indices) {
                     val ids = rowIds[i]
-                    if (i < pendingTasks.size) {
-                        val (taskId, title, meta) = pendingTasks[i]
+                    if (i < displayedTasks.size) {
+                        val row = displayedTasks[i]
                         views.setViewVisibility(ids[0], View.VISIBLE)
-                        views.setImageViewResource(ids[1], palette.dotRes)
-                        views.setTextViewText(ids[2], title)
-                        views.setTextColor(ids[2], if (i == 0) palette.textPrimary else palette.textSecondary)
-                        views.setTextViewText(ids[3], meta.ifEmpty { "Tap ✓" })
-                        views.setTextColor(ids[3], palette.textMuted)
+                        views.setTextViewText(ids[1], if (row.done) "✓" else "○")
+                        views.setTextColor(ids[1], if (row.done) palette.accent else palette.textMuted)
+                        views.setTextViewText(ids[2], row.title)
+                        views.setInt(
+                            ids[2],
+                            "setPaintFlags",
+                            if (row.done) Paint.ANTI_ALIAS_FLAG or Paint.STRIKE_THRU_TEXT_FLAG else Paint.ANTI_ALIAS_FLAG
+                        )
+                        views.setTextColor(
+                            ids[2],
+                            when {
+                                row.done -> palette.textMuted
+                                i == 0 -> palette.textPrimary
+                                else -> palette.textSecondary
+                            }
+                        )
+                        views.setTextViewText(
+                            ids[3],
+                            when {
+                                row.done -> "Done"
+                                row.meta.isNotEmpty() -> row.meta
+                                else -> "Tap ✓"
+                            }
+                        )
+                        views.setTextColor(ids[3], if (row.done) palette.accent else palette.textMuted)
 
-                        // Tap task row to mark DONE directly without opening the app!
-                        val completeIntent = Intent(context, AgentXTasksWidget::class.java).apply {
-                            action = ACTION_COMPLETE_TASK
+                        // Tap any task row to toggle completed ↔ pending directly from home screen
+                        val toggleIntent = Intent(context, AgentXTasksWidget::class.java).apply {
+                            action = ACTION_TOGGLE_TASK
+                            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
                             putExtra(EXTRA_MISSION_ID, activeId)
-                            putExtra(EXTRA_TASK_ID, taskId)
+                            putExtra(EXTRA_TASK_ID, row.id)
                         }
-                        val completePending = PendingIntent.getBroadcast(
+                        val togglePending = PendingIntent.getBroadcast(
                             context,
                             (appWidgetId * 31) + i + 30000,
-                            completeIntent,
+                            toggleIntent,
                             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                         )
-                        views.setOnClickPendingIntent(ids[0], completePending)
-                    } else if (i == 0 && pendingTasks.isEmpty()) {
+                        views.setOnClickPendingIntent(ids[0], togglePending)
+                    } else if (i == 0 && displayedTasks.isEmpty()) {
                         views.setViewVisibility(ids[0], View.VISIBLE)
-                        views.setImageViewResource(ids[1], palette.dotRes)
+                        views.setTextViewText(ids[1], "✓")
+                        views.setTextColor(ids[1], palette.accent)
                         views.setTextViewText(ids[2], "All tasks completed")
+                        views.setInt(ids[2], "setPaintFlags", Paint.ANTI_ALIAS_FLAG)
                         views.setTextColor(ids[2], palette.accent)
                         views.setTextViewText(ids[3], "Done")
                         views.setTextColor(ids[3], palette.accent)
@@ -323,6 +515,20 @@ class AgentXTasksWidget : AppWidgetProvider() {
                     }
                 }
             }
+
+            // Tap "Edit" to open WidgetConfigActivity (pick exact mission + up to 3 tasks)
+            val configIntent = Intent(context, WidgetConfigActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                putExtra("widget_kind", "tasks")
+            }
+            val configPending = PendingIntent.getActivity(
+                context,
+                appWidgetId + 31000,
+                configIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.tasks_widget_config, configPending)
 
             // Tap "Next ›" to switch which mission this widget tracks
             val cycleIntent = Intent(context, AgentXTasksWidget::class.java).apply {
@@ -336,6 +542,45 @@ class AgentXTasksWidget : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             views.setOnClickPendingIntent(R.id.tasks_widget_switch, cyclePending)
+
+            // Quick Action: toggle Pending / All filter
+            val filterIntent = Intent(context, AgentXTasksWidget::class.java).apply {
+                action = ACTION_TOGGLE_FILTER
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            }
+            val filterPending = PendingIntent.getBroadcast(
+                context,
+                appWidgetId + 32000,
+                filterIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.tasks_widget_action_filter, filterPending)
+
+            // Quick Action: Undo last completion
+            val undoIntent = Intent(context, AgentXTasksWidget::class.java).apply {
+                action = ACTION_UNDO_LAST
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            }
+            val undoPending = PendingIntent.getBroadcast(
+                context,
+                appWidgetId + 33000,
+                undoIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.tasks_widget_action_undo, undoPending)
+
+            // Quick Action: Refresh
+            val refreshIntent = Intent(context, AgentXTasksWidget::class.java).apply {
+                action = ACTION_REFRESH
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            }
+            val refreshPending = PendingIntent.getBroadcast(
+                context,
+                appWidgetId + 34000,
+                refreshIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.tasks_widget_action_refresh, refreshPending)
 
             // Tap header/mission title to open AgentX directly on this mission
             val launchIntent = Intent(context, MainActivity::class.java).apply {

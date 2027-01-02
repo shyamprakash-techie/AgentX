@@ -6,11 +6,11 @@
     android:background="@drawable/widget_bg_dark"
     android:orientation="vertical"
     android:paddingLeft="16dp"
-    android:paddingTop="14dp"
+    android:paddingTop="12dp"
     android:paddingRight="16dp"
-    android:paddingBottom="14dp">
+    android:paddingBottom="10dp">
 
-    <!-- Header -->
+    <!-- Clean Header -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -41,7 +41,20 @@
             android:layout_height="wrap_content"
             android:text="0 active"
             android:textColor="#9BA5A0"
-            android:textSize="11sp"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_config"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingLeft="10dp"
+            android:paddingTop="2dp"
+            android:paddingRight="2dp"
+            android:paddingBottom="2dp"
+            android:text="Edit"
+            android:textColor="#636D68"
+            android:textSize="10.5sp"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -50,7 +63,7 @@
         android:id="@+id/widget_content"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="8dp"
         android:layout_weight="1"
         android:gravity="center_vertical"
         android:orientation="vertical">
@@ -60,7 +73,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp">
 
             <ImageView
                 android:id="@+id/widget_m1_dot"
@@ -95,9 +110,11 @@
             android:id="@+id/widget_m2_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="9dp"
+            android:layout_marginTop="6dp"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp">
 
             <ImageView
                 android:id="@+id/widget_m2_dot"
@@ -131,9 +148,11 @@
             android:id="@+id/widget_m3_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="9dp"
+            android:layout_marginTop="6dp"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp">
 
             <ImageView
                 android:id="@+id/widget_m3_dot"
@@ -180,17 +199,60 @@
             android:layout_height="wrap_content"
             android:text="No missions yet"
             android:textColor="#EDEDEB"
-            android:textSize="14.5sp"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_empty_sub"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="Tap to create your first goal"
+            android:layout_marginTop="3dp"
+            android:text="Tap + Goal below to start"
             android:textColor="#9BA5A0"
-            android:textSize="12sp" />
+            android:textSize="11.5sp" />
+    </LinearLayout>
+
+    <!-- Subtle Quick Actions Strip (zero clutter) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingTop="4dp">
+
+        <TextView
+            android:id="@+id/widget_action_theme"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="start"
+            android:text="Theme"
+            android:textColor="#636D68"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_action_backup"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="Backup"
+            android:textColor="#636D68"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_action_new_goal"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="end"
+            android:text="+ Goal"
+            android:textColor="#4F9D7A"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
 </LinearLayout>

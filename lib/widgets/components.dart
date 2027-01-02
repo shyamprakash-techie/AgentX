@@ -973,6 +973,7 @@ class AgentXVoiceOrb extends StatefulWidget {
   final bool isActive;
   final String tooltip;
   final double size;
+  final double audioLevel; // 0.0..1.0 normalized live mic energy
 
   const AgentXVoiceOrb({
     super.key,
@@ -980,6 +981,7 @@ class AgentXVoiceOrb extends StatefulWidget {
     this.isActive = false,
     this.tooltip = 'Voice command',
     this.size = 56,
+    this.audioLevel = 0.0,
   });
 
   @override
@@ -1044,13 +1046,18 @@ class _AgentXVoiceOrbState extends State<AgentXVoiceOrb>
           onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
           onTap: widget.onPressed,
           child: AnimatedScale(
-            scale: _pressed ? 0.92 : (widget.isActive ? 1.05 : 1.0),
-            duration: const Duration(milliseconds: 140),
+            scale: _pressed
+                ? 0.92
+                : (widget.isActive
+                    ? 1.04 + (widget.audioLevel.clamp(0.0, 1.0) * 0.09)
+                    : 1.0),
+            duration: const Duration(milliseconds: 120),
             curve: Curves.easeOutCubic,
             child: AnimatedBuilder(
               animation: _ctrl,
               builder: (context, _) {
                 final t = _ctrl.value;
+                final lvl = widget.audioLevel.clamp(0.0, 1.0);
                 return SizedBox(
                   width: outer,
                   height: outer,
@@ -1065,7 +1072,8 @@ class _AgentXVoiceOrbState extends State<AgentXVoiceOrb>
                           accent: AgentXColors.cyan,
                           secondary: AgentXColors.verified,
                           orbFill: widget.isActive
-                              ? AgentXColors.cyan.withValues(alpha: 0.20)
+                              ? AgentXColors.cyan
+                                  .withValues(alpha: 0.18 + (lvl * 0.14))
                               : AgentXColors.elevated,
                           borderColor: AgentXColors.border,
                         ),
@@ -1081,11 +1089,14 @@ class _AgentXVoiceOrbState extends State<AgentXVoiceOrb>
                             final offset = i * 0.16;
                             final wave = 0.5 +
                                 0.5 * math.sin((t + offset) * 2 * math.pi);
-                            final minH = widget.isActive ? 0.30 : 0.24;
+                            final minH = widget.isActive
+                                ? (0.26 + lvl * 0.28 * weights[i])
+                                : 0.24;
                             final maxH = widget.isActive
-                                ? weights[i]
+                                ? (weights[i] * (0.62 + lvl * 0.38))
                                 : weights[i] * 0.80;
-                            final hFrac = minH + (maxH - minH) * wave;
+                            final hFrac =
+                                (minH + (maxH - minH) * wave).clamp(0.20, 1.0);
                             final barColor = (i == 2 || widget.isActive)
                                 ? AgentXColors.cyan
                                 : AgentXColors.verified

@@ -51,6 +51,8 @@ void main() {
       if (call.method == 'startVoiceRecording') return 'started';
       if (call.method == 'stopVoiceRecording') return null;
       if (call.method == 'cancelVoiceRecording') return true;
+      if (call.method == 'getVoiceAmplitude') return 0;
+      if (call.method == 'getAppVersion') return '1.4.3';
       if (call.method == 'consumePendingLaunchAction') return null;
       if (call.method == 'listenForSpeech') {
         return 'Prepare for DBMS exam in 5 days 2 hours daily beginner';
@@ -68,10 +70,13 @@ void main() {
     await tester.pumpWidget(const AgentXApp());
     await settle(tester);
 
-    // First-run name onboarding includes one-tap Restore Backup button
+    // First-run name onboarding includes optional focus chips & Restore Backup button
     expect(find.text('Welcome to AgentX'), findsOneWidget);
+    expect(find.text('Your focus (optional)'), findsOneWidget);
     expect(find.text('Already used AgentX? Restore Backup'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'Shyam');
+    await tester.pump();
+    await tester.tap(find.text('Student'));
     await tester.pump();
     await tester.tap(find.text('Get Started'));
     await settle(tester);
@@ -87,6 +92,16 @@ void main() {
     expect(find.text('These are your missions'), findsOneWidget);
     expect(find.text('Python Exam Prep'), findsNothing);
     expect(find.text('No missions yet'), findsOneWidget);
+
+    // Tapping top AgentX logo opens minimal full-screen About page
+    await tester.tap(find.byTooltip('About AgentX'));
+    await settle(tester);
+    expect(find.text('AgentX'), findsOneWidget);
+    expect(find.text('v1.4.3'), findsOneWidget);
+    expect(find.textContaining('turns any goal into a structured'), findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
+    expect(find.text('Hey Shyam'), findsOneWidget);
 
     // Top-right Help Assistant button opens enhanced interactive Q&A sheet
     await tester.tap(find.byTooltip('App help assistant'));
@@ -212,6 +227,15 @@ void main() {
     await settle(tester);
     expect(agentXTheme.value, 'dark');
     expect(agentXDarkMode.value, isTrue);
+
+    // Your Focus inside General card shows selected category & lets existing users change it
+    expect(find.text('Your Focus'), findsOneWidget);
+    expect(find.text('Student'), findsOneWidget);
+    await tester.tap(find.text('Your Focus'));
+    await settle(tester);
+    await tester.tap(find.text('Traveler'));
+    await settle(tester);
+    expect(find.text('Traveler'), findsOneWidget);
 
     // Notifications inside General card (Test Alert removed cleanly)
     expect(find.text('Notifications'), findsOneWidget);

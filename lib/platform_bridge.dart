@@ -299,6 +299,25 @@ class PlatformBridge {
     } catch (_) {}
   }
 
+  static Future<int> getVoiceAmplitude() async {
+    try {
+      final amp = await _channel.invokeMethod<int>('getVoiceAmplitude');
+      return amp ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  static Future<String> getAppVersion() async {
+    try {
+      final v = await _channel.invokeMethod<String>('getAppVersion');
+      if (v != null && v.trim().isNotEmpty) return v.trim();
+      return '1.4.3';
+    } catch (_) {
+      return '1.4.3';
+    }
+  }
+
   static Future<Map<String, String>?> consumePendingLaunchAction() async {
     try {
       final res = await _channel

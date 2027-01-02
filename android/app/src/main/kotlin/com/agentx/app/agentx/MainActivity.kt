@@ -536,6 +536,24 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
 
+                    "getVoiceAmplitude" -> {
+                        val amp = try {
+                            mediaRecorder?.maxAmplitude ?: 0
+                        } catch (_: Exception) {
+                            0
+                        }
+                        result.success(amp)
+                    }
+
+                    "getAppVersion" -> {
+                        val version = try {
+                            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.4.3"
+                        } catch (_: Exception) {
+                            "1.4.3"
+                        }
+                        result.success(version)
+                    }
+
                     else -> result.notImplemented()
                 }
             }

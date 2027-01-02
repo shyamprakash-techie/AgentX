@@ -1814,6 +1814,7 @@ INTENT PRIORITY (CRITICAL — NEVER CLASH WITH create_mission):
     String focusStyle = 'Hands-on Practice',
     String extraContext = '',
     String userPatternSummary = '',
+    String userRole = 'General',
     int? failOnTaskOrder,
     String? geminiApiKey,
   }) async {
@@ -1835,6 +1836,7 @@ INTENT PRIORITY (CRITICAL — NEVER CLASH WITH create_mission):
         focusStyle: focusStyle,
         extraContext: cleanContext,
         userPatternSummary: userPatternSummary.trim(),
+        userRole: userRole.trim(),
       );
       if (gem.plan != null) {
         plan = gem.plan;
@@ -2000,8 +2002,12 @@ INTENT PRIORITY (CRITICAL — NEVER CLASH WITH create_mission):
     String focusStyle = 'Hands-on Practice',
     String extraContext = '',
     String userPatternSummary = '',
+    String userRole = 'General',
   }) async {
     final allowed = registeredTools.map((t) => t.name).toList();
+    final roleLine = (userRole.isNotEmpty && userRole.toLowerCase() != 'general')
+        ? '- User profile category: $userRole (adapt tone, concrete examples, action guides, and resources naturally for a $userRole while still directly fulfilling this exact goal)'
+        : '';
     final extraLine = extraContext.isNotEmpty
         ? '- Extra context / topics / weak areas / constraints: "$extraContext"'
         : '- Extra context: None provided';
@@ -2019,6 +2025,7 @@ User profile & preferences (TAILOR EVERY TIME BLOCK, NOTE, CHECKLIST, AND QUIZ T
 - Daily time available: ~$dailyMinutes minutes per day (make sure schedule blocks add up to roughly $dailyMinutes minutes!)
 - Current level: $skillLevel
 - Focus style: $focusStyle
+$roleLine
 $extraLine
 $patternLine
 

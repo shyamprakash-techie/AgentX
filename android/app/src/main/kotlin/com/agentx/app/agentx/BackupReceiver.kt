@@ -106,6 +106,7 @@ class BackupReceiver : BroadcastReceiver() {
                 val root = JSONObject(jsonData)
                 val key = buildString {
                     append(root.optString("userName", "").trim()).append('|')
+                    append(root.optString("userRole", "General").trim()).append('|')
                     append(root.optString("themeMode", "dark")).append('|')
                     append(root.optBoolean("autoDailyBackup", true)).append('|')
                     append(root.optString("selectedMissionId", "")).append('|')
@@ -281,6 +282,7 @@ class BackupReceiver : BroadcastReceiver() {
                     put("format", "agentx-backup-v1")
                     put("exportedAt", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date()))
                     put("userName", userName)
+                    put("userRole", root.optString("userRole", "General").trim())
                     put("themeMode", root.optString("themeMode", "dark"))
                     put("autoDailyBackup", autoEnabled)
                     put("hasSeededDemo", root.optBoolean("hasSeededDemo", true))

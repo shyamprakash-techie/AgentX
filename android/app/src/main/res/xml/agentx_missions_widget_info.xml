@@ -1,14 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:configure="com.agentx.app.agentx.WidgetConfigActivity"
     android:description="@string/widget_missions_desc"
     android:initialLayout="@layout/widget_agentx_missions"
     android:minWidth="250dp"
-    android:minHeight="110dp"
+    android:minHeight="130dp"
     android:minResizeWidth="180dp"
-    android:minResizeHeight="90dp"
+    android:minResizeHeight="110dp"
     android:previewLayout="@layout/widget_agentx_missions"
     android:resizeMode="horizontal|vertical"
     android:targetCellWidth="4"
     android:targetCellHeight="2"
     android:updatePeriodMillis="1800000"
-    android:widgetCategory="home_screen" />
+    android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable" />

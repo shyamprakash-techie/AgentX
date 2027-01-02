@@ -10,6 +10,7 @@ import '../platform_bridge.dart';
 import '../main.dart';
 import '../theme.dart';
 import '../widgets/components.dart';
+import 'about_page.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
@@ -28,6 +29,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   bool _voiceThinking = false;
   int _voiceElapsedSec = 0;
   Timer? _voiceTimer;
+  Timer? _ampTimer;
+  double _voiceLevel = 0.0;
+  bool _heardSpeech = false;
+  int _quietTicks = 0;
+  int _totalTicks = 0;
+  int _speechTicks = 0;
+  int _consecutiveLoudTicks = 0;
+  bool _finishingSoon = false;
+  final List<int> _noiseSamples = [];
+  double _noiseFloor = 220.0;
   bool _backingUp = false;
   String _themeId = 'dark';
   bool get _isDarkTheme => resolveAgentXTheme(_themeId).isDark;
@@ -43,6 +54,15 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   String _geminiKey = '';
   String _geminiModel = '';
   String _userName = '';
+  String _userRole = 'General';
+  static const List<({String id, String subtitle})> _roleOptions = [
+    (id: 'General', subtitle: 'Everyday goals & everything'),
+    (id: 'Student', subtitle: 'Exams, roadmaps & study plans'),
+    (id: 'Professional', subtitle: 'Projects, interviews & upskilling'),
+    (id: 'Traveler', subtitle: 'Trips, bookings & itineraries'),
+    (id: 'Fitness', subtitle: 'Workouts, meals & habits'),
+    (id: 'Creator', subtitle: 'Launches, content & side projects'),
+  ];
   bool _hasSeededDemo = false;
   bool _askedNotifPermission = false;
   final PageController _pageCtrl = PageController(initialPage: 0);
@@ -107,15 +127,72 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             .map((e) => Mission.fromJson(e as Map<String, dynamic>))
             .toList();
         final updatedSelected = decoded['selectedMissionId'] as String?;
+        final updatedTheme = resolveAgentXTheme(
+          decoded['themeMode'] as String? ?? _themeId,
+        );
+        final updatedRole = _normalizeRole(decoded['userRole'] as String?);
         if (mounted) {
           setState(() {
             _missions = updatedMissions;
             _selectedMissionId = updatedSelected;
+            _themeId = updatedTheme.id;
+            _userRole = updatedRole;
           });
+          agentXTheme.value = updatedTheme.id;
+          agentXDarkMode.value = updatedTheme.isDark;
         }
       } catch (_) {}
     }
     await _handlePendingLaunchAction();
+  }
+
+  String _normalizeRole(String? raw) {
+    final cleaned = (raw ?? '').trim().toLowerCase();
+    for (final opt in _roleOptions) {
+      if (opt.id.toLowerCase() == cleaned) return opt.id;
+    }
+    return 'General';
+  }
+
+  List<(String, String, int, String)> _starterChipsForRole(String role) {
+    return switch (role) {
+      'Student' => const [
+          ('Exam prep', 'Prepare for my DBMS exam in 4 days', 4, 'Exam Prep'),
+          ('Topic roadmap', 'Master SQL joins and indexing in 3 days', 3, 'Fast Basics'),
+          ('Assignment', 'Complete my machine learning assignment in 2 days', 2, 'Hands-on Practice'),
+          ('Revision plan', 'Revise core data structures in 5 days', 5, 'Exam Prep'),
+        ],
+      'Professional' => const [
+          ('Interview prep', 'Prepare for a backend developer interview in 5 days', 5, 'Exam Prep'),
+          ('Project sprint', 'Ship my Q1 feature spec in 3 days', 3, 'Hands-on Practice'),
+          ('Upskill', 'Learn Docker basics for production in 4 days', 4, 'Fast Basics'),
+          ('Presentation', 'Build an executive deck in 2 days', 2, 'Hands-on Practice'),
+        ],
+      'Traveler' => const [
+          ('3-day trip', 'Plan a 3-day trip to Goa', 3, 'Fast Basics'),
+          ('Packing list', 'Organize travel documents and packing in 2 days', 2, 'Hands-on Practice'),
+          ('Budget trip', 'Plan a 5-day budget trip to Manali', 5, 'Fast Basics'),
+          ('Weekend getaway', 'Plan a relaxing weekend trip in 2 days', 2, 'Fast Basics'),
+        ],
+      'Fitness' => const [
+          ('7-day reset', 'Start a 7-day daily workout routine', 7, 'Hands-on Practice'),
+          ('Meal prep', 'Plan healthy weekday meals for 5 days', 5, 'Fast Basics'),
+          ('5K starter', 'Build a 14-day beginner running plan', 14, 'Hands-on Practice'),
+          ('Sleep routine', 'Fix my sleep schedule in 7 days', 7, 'Fast Basics'),
+        ],
+      'Creator' => const [
+          ('App launch', 'Launch my side project MVP in 7 days', 7, 'Hands-on Practice'),
+          ('Content week', 'Plan and record 5 short videos in 5 days', 5, 'Hands-on Practice'),
+          ('Portfolio', 'Build my personal portfolio site in 4 days', 4, 'Hands-on Practice'),
+          ('Case study', 'Write and publish a product case study in 3 days', 3, 'Fast Basics'),
+        ],
+      _ => const [
+          ('Exam prep', 'Prepare for my DBMS exam in 4 days', 4, 'Exam Prep'),
+          ('3-day trip', 'Plan a 3-day trip to Goa', 3, 'Fast Basics'),
+          ('Build project', 'Build a college prototype in 2 days', 2, 'Hands-on Practice'),
+          ('Learn skill', 'Learn Python fundamentals in 5 days', 5, 'Fast Basics'),
+        ],
+    };
   }
 
   Future<void> _handlePendingLaunchAction() async {
@@ -153,6 +230,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         });
         _goToTab(1);
       }
+    } else if (kind == 'new_goal') {
+      _goToTab(0);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openNewMissionSheet();
+      });
     }
   }
 
@@ -169,6 +251,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         _geminiKey = decoded['geminiKey'] as String? ?? '';
         _geminiModel = decoded['geminiModel'] as String? ?? '';
         _userName = (decoded['userName'] as String? ?? '').trim();
+        _userRole = _normalizeRole(decoded['userRole'] as String?);
         _themeId = resolveAgentXTheme(
           decoded['themeMode'] as String? ?? 'dark',
         ).id;
@@ -245,6 +328,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _backupDebounce?.cancel();
     _voiceTimer?.cancel();
+    _ampTimer?.cancel();
     if (_voiceRecording) PlatformBridge.cancelVoiceRecording();
     _lockPageSwipe.dispose();
     _pageCtrl.dispose();
@@ -258,6 +342,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       'format': 'agentx-backup-v1',
       'exportedAt': DateTime.now().toUtc().toIso8601String(),
       'userName': _userName,
+      'userRole': _userRole,
       'themeMode': _themeId,
       'autoDailyBackup': _autoDailyBackup,
       'hasSeededDemo': _hasSeededDemo,
@@ -609,11 +694,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       });
 
       final restoredName = (decoded['userName'] as String? ?? '').trim();
+      final restoredRole = _normalizeRole(decoded['userRole'] as String?);
       setState(() {
         _missions = restoredMissions;
         _selectedMissionId = decoded['selectedMissionId'] as String? ??
             (restoredMissions.isNotEmpty ? restoredMissions.first.id : null);
         if (restoredName.isNotEmpty) _userName = restoredName;
+        _userRole = restoredRole;
         _themeId = restoredTheme.id;
         _autoDailyBackup =
             decoded['autoDailyBackup'] as bool? ?? _autoDailyBackup;
@@ -684,6 +771,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       'geminiKey': _geminiKey,
       'geminiModel': _geminiModel,
       'userName': _userName,
+      'userRole': _userRole,
       'themeMode': _themeId,
       'autoDailyBackup': _autoDailyBackup,
       'lastBackupDate': _lastBackupDate,
@@ -775,6 +863,96 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     await _persist();
     if (wasFirstRun && mounted) {
       await _maybePromptNotificationPermission();
+    }
+  }
+
+  Future<void> _openEditRoleDialog() async {
+    final chosen = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AgentXColors.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: AgentXColors.border,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ),
+              Text(
+                'Your Focus',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: AgentXColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Tailors starter suggestions and AI plans. You can still plan any goal.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: AgentXColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 14),
+              ..._roleOptions.map((opt) {
+                final selected = opt.id == _userRole;
+                return ListTile(
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  title: Text(
+                    opt.id,
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                      color: selected
+                          ? AgentXColors.cyan
+                          : AgentXColors.textPrimary,
+                    ),
+                  ),
+                  subtitle: Text(
+                    opt.subtitle,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AgentXColors.textMuted,
+                    ),
+                  ),
+                  trailing: selected
+                      ? Icon(
+                          Icons.check_rounded,
+                          color: AgentXColors.cyan,
+                          size: 20,
+                        )
+                      : null,
+                  onTap: () => Navigator.pop(ctx, opt.id),
+                );
+              }),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (chosen != null && chosen != _userRole) {
+      setState(() => _userRole = chosen);
+      await _persist();
+      if (mounted) _toast('Focus updated to $chosen.');
     }
   }
 
@@ -1180,24 +1358,103 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
 
     _voiceTimer?.cancel();
+    _ampTimer?.cancel();
+    _resetVoiceVad();
     setState(() {
       _voiceActive = true;
       _voiceRecording = true;
       _voiceThinking = false;
       _voiceElapsedSec = 0;
+      _voiceLevel = 0.0;
     });
     _voiceTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted || !_voiceRecording) return;
       setState(() => _voiceElapsedSec++);
-      if (_voiceElapsedSec >= 60) {
+      if (_voiceElapsedSec >= 45) {
         _finishVoiceRecording();
       }
     });
+    var ampBusy = false;
+    _ampTimer = Timer.periodic(const Duration(milliseconds: 180), (_) async {
+      if (ampBusy || !mounted || !_voiceRecording) return;
+      ampBusy = true;
+      try {
+        final amp = await PlatformBridge.getVoiceAmplitude();
+        if (!mounted || !_voiceRecording) return;
+        _totalTicks++;
+
+        // Calibrate room noise floor from initial ambient samples (ignore loud speech)
+        if (_totalTicks <= 5 && !_heardSpeech && amp > 0 && amp <= 2400) {
+          _noiseSamples.add(amp);
+          final sorted = List<int>.from(_noiseSamples)..sort();
+          _noiseFloor = sorted[sorted.length ~/ 2].toDouble().clamp(120.0, 1600.0);
+        }
+
+        final speechThreshold = (_noiseFloor * 2.5).clamp(900.0, 4200.0);
+        final silenceThreshold = (_noiseFloor * 1.55).clamp(550.0, 2600.0);
+
+        final norm = ((amp - _noiseFloor * 0.5) / 13000.0).clamp(0.0, 1.0);
+        final smoothed = (_voiceLevel * 0.40) + (norm * 0.60);
+        final wasHeard = _heardSpeech;
+        final wasFinishing = _finishingSoon;
+
+        if (amp >= speechThreshold) {
+          _consecutiveLoudTicks++;
+          _speechTicks++;
+          _quietTicks = 0;
+          if (_consecutiveLoudTicks >= 2) {
+            _heardSpeech = true;
+          }
+        } else if (amp >= silenceThreshold) {
+          // Soft continuation or syllable — reset pause counter so mid-sentence never clips
+          _consecutiveLoudTicks = 0;
+          _quietTicks = 0;
+        } else {
+          _consecutiveLoudTicks = 0;
+          if (_heardSpeech) {
+            _quietTicks++;
+          }
+        }
+
+        _finishingSoon = _heardSpeech && _quietTicks >= 5;
+
+        if ((smoothed - _voiceLevel).abs() > 0.04 ||
+            wasHeard != _heardSpeech ||
+            wasFinishing != _finishingSoon) {
+          setState(() => _voiceLevel = smoothed);
+        }
+
+        // Send only after ~2.2s continuous true silence following confirmed speech
+        if (_heardSpeech && _speechTicks >= 2 && _quietTicks >= 12) {
+          await _finishVoiceRecording();
+        } else if (!_heardSpeech && _totalTicks >= 55) {
+          await _cancelVoiceRecording();
+          if (mounted) {
+            _toast('No speech detected — tap the orb to try again.');
+          }
+        }
+      } finally {
+        ampBusy = false;
+      }
+    });
+  }
+
+  void _resetVoiceVad() {
+    _heardSpeech = false;
+    _quietTicks = 0;
+    _totalTicks = 0;
+    _speechTicks = 0;
+    _consecutiveLoudTicks = 0;
+    _finishingSoon = false;
+    _noiseSamples.clear();
+    _noiseFloor = 220.0;
   }
 
   Future<void> _cancelVoiceRecording() async {
     _voiceTimer?.cancel();
     _voiceTimer = null;
+    _ampTimer?.cancel();
+    _ampTimer = null;
     await PlatformBridge.cancelVoiceRecording();
     if (mounted) {
       setState(() {
@@ -1205,6 +1462,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         _voiceThinking = false;
         _voiceActive = false;
         _voiceElapsedSec = 0;
+        _voiceLevel = 0.0;
+        _resetVoiceVad();
       });
     }
   }
@@ -1213,17 +1472,21 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (!_voiceRecording) return;
     _voiceTimer?.cancel();
     _voiceTimer = null;
+    _ampTimer?.cancel();
+    _ampTimer = null;
     setState(() {
       _voiceRecording = false;
       _voiceThinking = true;
       _voiceActive = true;
+      _voiceLevel = 0.0;
+      _finishingSoon = false;
     });
 
     try {
       final audioBase64 = await PlatformBridge.stopVoiceRecording();
       if (!mounted) return;
       if (audioBase64 == null || audioBase64.isEmpty) {
-        _toast('Recording was too short. Hold and speak naturally, then tap Send.');
+        _toast('Recording was too short. Tap the orb and speak naturally.');
         return;
       }
 
@@ -1262,6 +1525,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           _voiceRecording = false;
           _voiceActive = false;
           _voiceElapsedSec = 0;
+          _voiceLevel = 0.0;
+          _resetVoiceVad();
         });
       }
     }
@@ -1584,6 +1849,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             focusStyle: cmd.focusStyle,
             userPatternSummary:
                 AgentXEngine.analyzeProductivity(_missions).promptSummary,
+            userRole: _userRole,
             geminiApiKey: _geminiKey,
           );
           if (!mounted) return;
@@ -1808,12 +2074,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
-                      children: [
-                        ('Exam prep', 'Prepare for my DBMS exam in 4 days', 4, 'Exam Prep'),
-                        ('3-day trip', 'Plan a 3-day trip to Goa', 3, 'Fast Basics'),
-                        ('Build project', 'Build a college prototype in 2 days', 2, 'Hands-on Practice'),
-                        ('Learn skill', 'Learn Python fundamentals in 5 days', 5, 'Fast Basics'),
-                      ].map((p) {
+                      children: _starterChipsForRole(_userRole).map((p) {
                         return Padding(
                           padding: const EdgeInsets.only(right: 8),
                           child: ActionChip(
@@ -2141,6 +2402,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         extraContext: contextCtrl.text.trim(),
         userPatternSummary:
             AgentXEngine.analyzeProductivity(_missions).promptSummary,
+        userRole: _userRole,
         geminiApiKey: _geminiKey,
       );
       setState(() {
@@ -3287,7 +3549,52 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         hintText: 'Enter your name',
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 18),
+                    Text(
+                      'Your focus (optional)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AgentXColors.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _roleOptions.map((opt) {
+                        final selected = opt.id == _userRole;
+                        return ChoiceChip(
+                          label: Text(
+                            opt.id,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: selected
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
+                              color: selected
+                                  ? AgentXColors.onAccent
+                                  : AgentXColors.textSecondary,
+                            ),
+                          ),
+                          selected: selected,
+                          selectedColor: AgentXColors.cyan,
+                          backgroundColor: AgentXColors.card,
+                          showCheckmark: false,
+                          side: BorderSide(
+                            color: selected
+                                ? AgentXColors.cyan
+                                : AgentXColors.border,
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          onSelected: (_) =>
+                              setState(() => _userRole = opt.id),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 22),
                     SizedBox(
                       width: double.infinity,
                       height: 50,
@@ -3422,7 +3729,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                               Text(
                                 _voiceThinking
                                     ? 'AgentX Assistant is running your request'
-                                    : 'Speak any action or goal, then tap Send',
+                                    : (_finishingSoon
+                                        ? 'Finishing soon — keep speaking to continue'
+                                        : (_heardSpeech
+                                            ? 'Hearing you — sends after a short pause'
+                                            : 'Speak naturally — sends automatically when done')),
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   color: AgentXColors.textMuted,
@@ -3431,7 +3742,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             ],
                           ),
                         ),
-                        if (_voiceRecording) ...[
+                        if (_voiceRecording)
                           IconButton(
                             tooltip: 'Cancel recording',
                             visualDensity: VisualDensity.compact,
@@ -3442,30 +3753,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                               color: AgentXColors.textSecondary,
                             ),
                           ),
-                          const SizedBox(width: 4),
-                          FilledButton(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: AgentXColors.cyan,
-                              foregroundColor: AgentXColors.onAccent,
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 8,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                            onPressed: _finishVoiceRecording,
-                            child: const Text(
-                              'Send',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                   ),
@@ -3482,6 +3769,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         children: [
           AgentXVoiceOrb(
             isActive: _voiceActive,
+            audioLevel: _voiceLevel,
             tooltip: 'Voice command',
             onPressed: _busy ? null : _runVoiceAutomation,
           ),
@@ -3544,7 +3832,26 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       children: [
         Row(
           children: [
-            const AgentXLogo(size: 40),
+            Tooltip(
+              message: 'About AgentX',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () {
+                  Navigator.of(context).push(
+                    PageRouteBuilder<void>(
+                      transitionDuration: const Duration(milliseconds: 220),
+                      reverseTransitionDuration: const Duration(milliseconds: 180),
+                      pageBuilder: (_, _, _) => AboutAgentXPage(
+                        onOpenHelp: _openHelpAssistantSheet,
+                      ),
+                      transitionsBuilder: (_, anim, _, child) =>
+                          FadeTransition(opacity: anim, child: child),
+                    ),
+                  );
+                },
+                child: const AgentXLogo(size: 40),
+              ),
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -5372,6 +5679,31 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   color: AgentXColors.textMuted,
                 ),
                 onTap: _openEditNameDialog,
+              ),
+              const Divider(height: 1, indent: 56, endIndent: 16),
+              ListTile(
+                leading: Icon(
+                  Icons.tune_rounded,
+                  color: AgentXColors.cyan,
+                  size: 21,
+                ),
+                title: const Text(
+                  'Your Focus',
+                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  _userRole,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AgentXColors.textMuted,
+                  ),
+                ),
+                trailing: Icon(
+                  Icons.chevron_right_rounded,
+                  size: 20,
+                  color: AgentXColors.textMuted,
+                ),
+                onTap: _openEditRoleDialog,
               ),
               const Divider(height: 1, indent: 56, endIndent: 16),
               ListTile(

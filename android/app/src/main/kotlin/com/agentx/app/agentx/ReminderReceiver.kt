@@ -246,7 +246,7 @@ class ReminderReceiver : BroadcastReceiver() {
             }
         }
 
-        private fun parseIsoToMillis(iso: String): Long? {
+        fun parseIsoToMillis(iso: String): Long? {
             val cleaned = iso.trim()
             val patterns = listOf(
                 "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
