@@ -85,7 +85,9 @@ class AgentXMissionsWidget : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         for (appWidgetId in appWidgetIds) {
-            updateWidget(context, appWidgetManager, appWidgetId)
+            try {
+                updateWidget(context, appWidgetManager, appWidgetId)
+            } catch (_: Exception) {}
         }
     }
 
@@ -222,7 +224,7 @@ class AgentXMissionsWidget : AppWidgetProvider() {
             return MissionRow(mId, title, pct, isSel)
         }
 
-        private fun updateWidget(
+        internal fun updateWidget(
             context: Context,
             manager: AppWidgetManager,
             appWidgetId: Int
@@ -343,6 +345,7 @@ class AgentXMissionsWidget : AppWidgetProvider() {
 
             // Tap "Edit" to open WidgetConfigActivity and pick specific missions
             val configIntent = Intent(context, WidgetConfigActivity::class.java).apply {
+                action = "com.agentx.app.agentx.CONFIGURE_MISSIONS_$appWidgetId"
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
                 putExtra("widget_kind", "missions")
@@ -381,6 +384,7 @@ class AgentXMissionsWidget : AppWidgetProvider() {
 
             // Quick Action: "+ Goal" opens AgentX straight to the New Goal sheet
             val newGoalIntent = Intent(context, MainActivity::class.java).apply {
+                action = "com.agentx.app.agentx.NEW_GOAL_$appWidgetId"
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra("open_action", "new_goal")
             }
@@ -404,7 +408,9 @@ class AgentXMissionsWidget : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.widget_root, pending)
 
-            manager.updateAppWidget(appWidgetId, views)
+            try {
+                manager.updateAppWidget(appWidgetId, views)
+            } catch (_: Exception) {}
         }
     }
 }

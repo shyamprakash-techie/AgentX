@@ -7,8 +7,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.graphics.Paint
 import android.os.Build
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.StrikethroughSpan
 import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONArray
@@ -25,6 +27,8 @@ import java.util.TimeZone
  * - Tap any task row to toggle completed ↔ pending directly from the home screen.
  * - Tap "Pending"/"All" to switch view mode, "Undo" to revert last completion,
  *   "Next ›" to cycle missions, or "Refresh" to reload state.
+ *
+ * Compatible with Android 7.0 (API 24) through Android 16 (API 36) without reflection hacks.
  */
 class AgentXTasksWidget : AppWidgetProvider() {
 
@@ -34,7 +38,9 @@ class AgentXTasksWidget : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         for (appWidgetId in appWidgetIds) {
-            updateWidget(context, appWidgetManager, appWidgetId)
+            try {
+                updateWidget(context, appWidgetManager, appWidgetId)
+            } catch (_: Exception) {}
         }
     }
 
@@ -156,6 +162,13 @@ class AgentXTasksWidget : AppWidgetProvider() {
             val meta: String,
             val done: Boolean,
         )
+
+        private fun formatTaskTitle(title: String, done: Boolean): CharSequence {
+            if (!done) return title
+            return SpannableString(title).apply {
+                setSpan(StrikethroughSpan(), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
 
         fun updateAll(context: Context) {
             try {
@@ -314,7 +327,7 @@ class AgentXTasksWidget : AppWidgetProvider() {
             }
         }
 
-        private fun updateWidget(
+        internal fun updateWidget(
             context: Context,
             manager: AppWidgetManager,
             appWidgetId: Int
@@ -425,17 +438,35 @@ class AgentXTasksWidget : AppWidgetProvider() {
             views.setTextColor(R.id.tasks_widget_action_refresh, palette.textMuted)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                views.setColorStateList(
-                    R.id.tasks_widget_progress,
-                    "setProgressTintList",
-                    ColorStateList.valueOf(palette.accent)
-                )
-                views.setColorStateList(
-                    R.id.tasks_widget_progress,
-                    "setProgressBackgroundTintList",
-                    ColorStateList.valueOf(palette.track)
-                )
+                try {
+                    views.setColorStateList(
+                        R.id.tasks_widget_progress,
+                        "setProgressTintList",
+                        ColorStateList.valueOf(palette.accent)
+                    )
+                    views.setColorStateList(
+                        R.id.tasks_widget_progress,
+                        "setProgressBackgroundTintList",
+                        ColorStateList.valueOf(palette.track)
+                    )
+                } catch (_: Exception) {}
             }
+
+            // Prepare root launch intent early so "All tasks completed" row can safely reuse it
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                action = "com.agentx.app.agentx.OPEN_TASKS_$appWidgetId"
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                if (activeId.isNotEmpty()) {
+                    putExtra("open_action", "open_mission")
+                    putExtra("open_mission_id", activeId)
+                }
+            }
+            val openPending = PendingIntent.getActivity(
+                context,
+                appWidgetId + 20000,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
 
             if (missionCount == 0) {
                 views.setViewVisibility(R.id.tasks_widget_content, View.GONE)
@@ -463,12 +494,7 @@ class AgentXTasksWidget : AppWidgetProvider() {
                         views.setViewVisibility(ids[0], View.VISIBLE)
                         views.setTextViewText(ids[1], if (row.done) "✓" else "○")
                         views.setTextColor(ids[1], if (row.done) palette.accent else palette.textMuted)
-                        views.setTextViewText(ids[2], row.title)
-                        views.setInt(
-                            ids[2],
-                            "setPaintFlags",
-                            if (row.done) Paint.ANTI_ALIAS_FLAG or Paint.STRIKE_THRU_TEXT_FLAG else Paint.ANTI_ALIAS_FLAG
-                        )
+                        views.setTextViewText(ids[2], formatTaskTitle(row.title, row.done))
                         views.setTextColor(
                             ids[2],
                             when {
@@ -506,10 +532,11 @@ class AgentXTasksWidget : AppWidgetProvider() {
                         views.setTextViewText(ids[1], "✓")
                         views.setTextColor(ids[1], palette.accent)
                         views.setTextViewText(ids[2], "All tasks completed")
-                        views.setInt(ids[2], "setPaintFlags", Paint.ANTI_ALIAS_FLAG)
                         views.setTextColor(ids[2], palette.accent)
                         views.setTextViewText(ids[3], "Done")
                         views.setTextColor(ids[3], palette.accent)
+                        // Replace stale toggle click handler with open-app intent
+                        views.setOnClickPendingIntent(ids[0], openPending)
                     } else {
                         views.setViewVisibility(ids[0], View.GONE)
                     }
@@ -518,6 +545,7 @@ class AgentXTasksWidget : AppWidgetProvider() {
 
             // Tap "Edit" to open WidgetConfigActivity (pick exact mission + up to 3 tasks)
             val configIntent = Intent(context, WidgetConfigActivity::class.java).apply {
+                action = "com.agentx.app.agentx.CONFIGURE_TASKS_$appWidgetId"
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
                 putExtra("widget_kind", "tasks")
@@ -583,22 +611,11 @@ class AgentXTasksWidget : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.tasks_widget_action_refresh, refreshPending)
 
             // Tap header/mission title to open AgentX directly on this mission
-            val launchIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                if (activeId.isNotEmpty()) {
-                    putExtra("open_action", "open_mission")
-                    putExtra("open_mission_id", activeId)
-                }
-            }
-            val openPending = PendingIntent.getActivity(
-                context,
-                appWidgetId + 20000,
-                launchIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
             views.setOnClickPendingIntent(R.id.tasks_widget_root, openPending)
 
-            manager.updateAppWidget(appWidgetId, views)
+            try {
+                manager.updateAppWidget(appWidgetId, views)
+            } catch (_: Exception) {}
         }
     }
 }

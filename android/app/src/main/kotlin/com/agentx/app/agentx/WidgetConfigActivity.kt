@@ -175,8 +175,11 @@ class WidgetConfigActivity : Activity() {
             return
         }
 
-        val info = AppWidgetManager.getInstance(this).getAppWidgetInfo(appWidgetId)
-        val providerClass = info?.provider?.className.orEmpty()
+        val providerClass = try {
+            AppWidgetManager.getInstance(this).getAppWidgetInfo(appWidgetId)?.provider?.className.orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
         isTasksWidget = intent?.getStringExtra("widget_kind") == "tasks" ||
             providerClass.endsWith("AgentXTasksWidget")
 
@@ -203,19 +206,39 @@ class WidgetConfigActivity : Activity() {
         }
         val onAccent = if (themeId == "dark" || themeId == "royal_dark") Color.parseColor("#060911") else Color.WHITE
 
-        window.statusBarColor = canvasColor
-        window.navigationBarColor = canvasColor
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.insetsController?.setSystemBarsAppearance(
-                if (isLight) WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS else 0,
-                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            )
-        }
-
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(canvasColor)
-            setPadding(dp(20), dp(28), dp(20), dp(20))
+            setPadding(dp(20), dp(24), dp(20), dp(20))
+            setOnApplyWindowInsetsListener { v, insets ->
+                val topInset: Int
+                val bottomInset: Int
+                val leftInset: Int
+                val rightInset: Int
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+                    topInset = bars.top
+                    bottomInset = bars.bottom
+                    leftInset = bars.left
+                    rightInset = bars.right
+                } else {
+                    @Suppress("DEPRECATION")
+                    topInset = insets.systemWindowInsetTop
+                    @Suppress("DEPRECATION")
+                    bottomInset = insets.systemWindowInsetBottom
+                    @Suppress("DEPRECATION")
+                    leftInset = insets.systemWindowInsetLeft
+                    @Suppress("DEPRECATION")
+                    rightInset = insets.systemWindowInsetRight
+                }
+                v.setPadding(
+                    dp(20) + leftInset,
+                    dp(18) + topInset,
+                    dp(20) + rightInset,
+                    dp(14) + bottomInset
+                )
+                insets
+            }
         }
 
         // Header
@@ -294,6 +317,32 @@ class WidgetConfigActivity : Activity() {
         root.addView(buttonRow)
 
         setContentView(root)
+        root.requestApplyInsets()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.insetsController?.setSystemBarsAppearance(
+                    if (isLight) {
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                            WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    } else {
+                        0
+                    },
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                window.statusBarColor = canvasColor
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = canvasColor
+                if (isLight && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    @Suppress("DEPRECATION")
+                    window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                }
+            }
+        } catch (_: Exception) {
+            // Safe no-op on OEM ROMs with restricted window decor
+        }
     }
 
     private fun sectionLabel(text: String): TextView {
@@ -508,35 +557,40 @@ class WidgetConfigActivity : Activity() {
     }
 
     private fun saveAndFinish() {
-        if (isTasksWidget) {
-            val prefs = getSharedPreferences(AgentXTasksWidget.PREFS, Context.MODE_PRIVATE).edit()
-            if (pinnedMissionId.isNotEmpty()) {
-                prefs.putString("${AgentXTasksWidget.KEY_MISSION_PREFIX}$appWidgetId", pinnedMissionId)
+        val manager = AppWidgetManager.getInstance(this)
+        try {
+            if (isTasksWidget) {
+                val prefs = getSharedPreferences(AgentXTasksWidget.PREFS, Context.MODE_PRIVATE).edit()
+                if (pinnedMissionId.isNotEmpty()) {
+                    prefs.putString("${AgentXTasksWidget.KEY_MISSION_PREFIX}$appWidgetId", pinnedMissionId)
+                } else {
+                    prefs.remove("${AgentXTasksWidget.KEY_MISSION_PREFIX}$appWidgetId")
+                }
+                if (autoTasks || selectedTaskIds.isEmpty()) {
+                    prefs.remove("${AgentXTasksWidget.KEY_TASKS_PREFIX}$appWidgetId")
+                } else {
+                    prefs.putString(
+                        "${AgentXTasksWidget.KEY_TASKS_PREFIX}$appWidgetId",
+                        selectedTaskIds.joinToString(",")
+                    )
+                }
+                prefs.apply()
+                AgentXTasksWidget.updateWidget(this, manager, appWidgetId)
             } else {
-                prefs.remove("${AgentXTasksWidget.KEY_MISSION_PREFIX}$appWidgetId")
+                val prefs = getSharedPreferences(AgentXMissionsWidget.PREFS, Context.MODE_PRIVATE).edit()
+                if (autoMissions || selectedMissionIds.isEmpty()) {
+                    prefs.remove("${AgentXMissionsWidget.KEY_MISSIONS_PREFIX}$appWidgetId")
+                } else {
+                    prefs.putString(
+                        "${AgentXMissionsWidget.KEY_MISSIONS_PREFIX}$appWidgetId",
+                        selectedMissionIds.joinToString(",")
+                    )
+                }
+                prefs.apply()
+                AgentXMissionsWidget.updateWidget(this, manager, appWidgetId)
             }
-            if (autoTasks || selectedTaskIds.isEmpty()) {
-                prefs.remove("${AgentXTasksWidget.KEY_TASKS_PREFIX}$appWidgetId")
-            } else {
-                prefs.putString(
-                    "${AgentXTasksWidget.KEY_TASKS_PREFIX}$appWidgetId",
-                    selectedTaskIds.joinToString(",")
-                )
-            }
-            prefs.apply()
-            AgentXTasksWidget.updateAll(this)
-        } else {
-            val prefs = getSharedPreferences(AgentXMissionsWidget.PREFS, Context.MODE_PRIVATE).edit()
-            if (autoMissions || selectedMissionIds.isEmpty()) {
-                prefs.remove("${AgentXMissionsWidget.KEY_MISSIONS_PREFIX}$appWidgetId")
-            } else {
-                prefs.putString(
-                    "${AgentXMissionsWidget.KEY_MISSIONS_PREFIX}$appWidgetId",
-                    selectedMissionIds.joinToString(",")
-                )
-            }
-            prefs.apply()
-            AgentXMissionsWidget.updateAll(this)
+        } catch (_: Exception) {
+            // Ensure RESULT_OK is still delivered so launcher finishes placement cleanly
         }
 
         val resultValue = Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)

@@ -5,10 +5,10 @@
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg_dark"
     android:orientation="vertical"
-    android:paddingLeft="16dp"
-    android:paddingTop="12dp"
-    android:paddingRight="16dp"
-    android:paddingBottom="10dp">
+    android:paddingLeft="14dp"
+    android:paddingTop="10dp"
+    android:paddingRight="14dp"
+    android:paddingBottom="8dp">
 
     <!-- Header with Edit picker + Next mission switcher -->
     <LinearLayout
@@ -30,6 +30,8 @@
             android:layout_height="wrap_content"
             android:layout_marginLeft="7dp"
             android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
             android:text="AGENTX · TASKS"
             android:textColor="#4F9D7A"
             android:textSize="10.5sp"
@@ -40,9 +42,9 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:paddingLeft="8dp"
-            android:paddingTop="2dp"
+            android:paddingTop="4dp"
             android:paddingRight="8dp"
-            android:paddingBottom="2dp"
+            android:paddingBottom="4dp"
             android:text="Edit"
             android:textColor="#636D68"
             android:textSize="10.5sp"
@@ -53,9 +55,9 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:paddingLeft="4dp"
-            android:paddingTop="2dp"
+            android:paddingTop="4dp"
             android:paddingRight="2dp"
-            android:paddingBottom="2dp"
+            android:paddingBottom="4dp"
             android:text="Next ›"
             android:textColor="#9BA5A0"
             android:textSize="10.5sp"
@@ -67,7 +69,7 @@
         android:id="@+id/tasks_widget_content"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="3dp"
         android:layout_weight="1"
         android:orientation="vertical">
 
@@ -86,7 +88,7 @@
                 android:maxLines="1"
                 android:text="Mission"
                 android:textColor="#EDEDEB"
-                android:textSize="14.5sp"
+                android:textSize="14sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -96,7 +98,7 @@
                 android:layout_marginLeft="8dp"
                 android:text="0%"
                 android:textColor="#4F9D7A"
-                android:textSize="12.5sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -104,8 +106,8 @@
             android:id="@+id/tasks_widget_progress"
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
-            android:layout_height="5dp"
-            android:layout_marginTop="6dp"
+            android:layout_height="4dp"
+            android:layout_marginTop="5dp"
             android:max="100"
             android:progress="0"
             android:progressDrawable="@drawable/widget_progress_emerald" />
@@ -114,7 +116,7 @@
             android:id="@+id/tasks_widget_t1_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingTop="2dp"
@@ -153,7 +155,7 @@
             android:id="@+id/tasks_widget_t2_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="3dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingTop="2dp"
@@ -192,7 +194,7 @@
             android:id="@+id/tasks_widget_t3_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="3dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingTop="2dp"
@@ -244,24 +246,24 @@
             android:layout_height="wrap_content"
             android:text="No mission selected"
             android:textColor="#EDEDEB"
-            android:textSize="14sp"
+            android:textSize="13.5sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/tasks_widget_empty_sub"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
+            android:layout_marginTop="2dp"
             android:text="Tap Edit to choose a mission"
             android:textColor="#9BA5A0"
-            android:textSize="11.5sp" />
+            android:textSize="11sp" />
     </LinearLayout>
 
     <!-- Subtle Quick Actions Strip -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="2dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingTop="4dp">
@@ -272,6 +274,8 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:gravity="start"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
             android:text="Pending"
             android:textColor="#636D68"
             android:textSize="10.5sp"
@@ -283,6 +287,8 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:gravity="center"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
             android:text="Undo"
             android:textColor="#4F9D7A"
             android:textSize="10.5sp"
@@ -295,6 +301,8 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:gravity="end"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
             android:text="Refresh"
             android:textColor="#636D68"
             android:textSize="10.5sp"
