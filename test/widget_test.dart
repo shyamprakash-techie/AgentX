@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,11 +11,21 @@ void main() {
 
   const channel = MethodChannel('agentx/platform');
   String? savedJson;
+  String? localBackupJson;
   bool permRequested = false;
+
+  Future<void> settle(WidgetTester tester, {int ticks = 8}) async {
+    await tester.pump();
+    for (var i = 0; i < ticks; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
 
   setUp(() {
     savedJson = null;
+    localBackupJson = null;
     permRequested = false;
+    agentXTheme.value = 'dark';
     agentXDarkMode.value = true;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
@@ -23,6 +35,9 @@ void main() {
         savedJson = args['data'] as String?;
         return true;
       }
+      if (call.method == 'checkLocalBackup') return localBackupJson;
+      if (call.method == 'setAutoBackupEnabled') return true;
+      if (call.method == 'getLastBackupLabel') return '';
       if (call.method == 'saveBackup') return 'Downloads/AgentX/agentx_backup.json';
       if (call.method == 'shareBackupToDrive') return 'drive';
       if (call.method == 'sharePdfReport') return 'AgentX_Report.pdf';
@@ -45,21 +60,22 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
-  testWidgets('Fresh start, notification dialog, voice, swipes, help, Drive & settings', (tester) async {
+  testWidgets('Fresh start, notification dialog, voice orb, swipes, help, 4 themes & neat settings', (tester) async {
     await tester.pumpWidget(const AgentXApp());
-    await tester.pumpAndSettle();
+    await settle(tester);
 
-    // First-run name onboarding
+    // First-run name onboarding includes one-tap Restore Backup button
     expect(find.text('Welcome to AgentX'), findsOneWidget);
+    expect(find.text('Already used AgentX? Restore Backup'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'Shyam');
     await tester.pump();
     await tester.tap(find.text('Get Started'));
-    await tester.pumpAndSettle();
+    await settle(tester);
 
     // First-run notification permission dialog box
     expect(find.text('Enable Task Reminders?'), findsOneWidget);
     await tester.tap(find.text('Allow Notifications'));
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(permRequested, isTrue);
 
     // Completely clean start — NO preloaded Python Exam Prep demo mission
@@ -70,17 +86,26 @@ void main() {
 
     // Top-right Help Assistant button opens interactive Q&A sheet
     await tester.tap(find.byTooltip('App help assistant'));
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.text('AgentX Help Assistant'), findsOneWidget);
     await tester.tap(find.text('Swipe gestures'));
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.textContaining('swipe RIGHT on any task'), findsOneWidget);
     await tester.tap(find.byTooltip('Close'));
-    await tester.pumpAndSettle();
+    await settle(tester);
 
-    // Automated Voice Command button creates mission directly when given a goal
+    // Streamlined New Goal sheet opens cleanly without Error recovery demo
+    await tester.tap(find.text('New Goal'));
+    await settle(tester);
+    expect(find.text('Build My Plan'), findsOneWidget);
+    expect(find.textContaining('Personalize plan'), findsOneWidget);
+    expect(find.text('Error recovery demo'), findsNothing);
+    await tester.tapAt(const Offset(10, 10));
+    await settle(tester);
+
+    // Animated Voice Orb creates mission directly when given a goal
     await tester.tap(find.byTooltip('Voice command'));
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.text('Execute'), findsOneWidget);
     expect(find.text('PENDING (5)'), findsOneWidget);
 
@@ -89,93 +114,164 @@ void main() {
 
     // Tapping a task opens detailed Action Guide & Resources card
     await tester.tap(find.byType(Dismissible).first);
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.text('Action Guide & Resources'), findsOneWidget);
     expect(find.textContaining('WHAT TO DO'), findsOneWidget);
     await tester.tapAt(const Offset(10, 10));
-    await tester.pumpAndSettle();
+    await settle(tester);
 
     // Swipe right on first task marks it completed
     await tester.drag(find.byType(Dismissible).first, const Offset(420, 0));
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.text('PENDING (4)'), findsOneWidget);
 
     // Swipe left deletes IMMEDIATELY with NO confirmation dialog + Undo snackbar
     await tester.drag(find.byType(Dismissible).first, const Offset(-420, 0));
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.text('Delete task?'), findsNothing);
     expect(find.text('PENDING (3)'), findsOneWidget);
     expect(find.text('Undo'), findsOneWidget);
     await tester.tap(find.text('Undo'));
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.text('PENDING (4)'), findsOneWidget);
 
     // Long press STILL opens confirmation dialog
     await tester.longPress(find.byType(Dismissible).first);
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.text('Delete task?'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
+    await settle(tester);
 
     // Scroll down to confirm completed section shows COMPLETED (1)
     await tester.drag(find.byKey(const ValueKey('exec-checklist')), const Offset(0, -400));
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.text('COMPLETED (1)'), findsOneWidget);
     await tester.drag(find.byKey(const ValueKey('exec-checklist')), const Offset(0, 400));
-    await tester.pumpAndSettle();
+    await settle(tester);
 
     // Activity tab renders Productivity Insights without border paint errors
     await tester.tap(find.text('Activity'));
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.text('Productivity Insights'), findsOneWidget);
     expect(find.text('PEAK WINDOW'), findsOneWidget);
     expect(find.text('STRONGEST TYPE'), findsOneWidget);
 
-    // Jump to Settings tab
+    // Jump to redesigned Settings tab
     await tester.tap(find.text('Settings'));
-    await tester.pumpAndSettle();
-    expect(find.text('Appearance'), findsOneWidget);
+    await settle(tester);
+    expect(find.text('APPEARANCE'), findsOneWidget);
+    expect(find.text('GENERAL'), findsOneWidget);
     expect(find.text('Dark'), findsOneWidget);
     expect(find.text('Light'), findsOneWidget);
-    expect(find.text('Backup & Restore'), findsOneWidget);
-    expect(find.text('Daily auto-backup'), findsOneWidget);
-    expect(find.text('Save Backup'), findsOneWidget);
-    expect(find.text('Restore'), findsOneWidget);
-    expect(find.text('Save to Google Drive'), findsOneWidget);
+    expect(find.text('Graphite'), findsOneWidget);
+    expect(find.text('Dusk'), findsOneWidget);
+    expect(find.text('Sand'), findsNothing);
 
-    // Toggle to Light mode and back
+    // Cycle through all 4 matte themes smoothly
     await tester.tap(find.text('Light'));
-    await tester.pumpAndSettle();
+    await settle(tester);
+    expect(agentXTheme.value, 'light');
     expect(agentXDarkMode.value, isFalse);
 
-    await tester.tap(find.text('Dark'));
-    await tester.pumpAndSettle();
+    await tester.tap(find.text('Graphite'));
+    await settle(tester);
+    expect(agentXTheme.value, 'graphite');
     expect(agentXDarkMode.value, isTrue);
 
-    // Notifications card (Test Alert removed cleanly)
-    await tester.scrollUntilVisible(
-      find.text('Notifications'),
-      250,
-      scrollable: find.byType(Scrollable).last,
-    );
+    await tester.tap(find.text('Dusk'));
+    await settle(tester);
+    expect(agentXTheme.value, 'dusk');
+
+    await tester.tap(find.text('Dark'));
+    await settle(tester);
+    expect(agentXTheme.value, 'dark');
+    expect(agentXDarkMode.value, isTrue);
+
+    // Notifications inside General card (Test Alert removed cleanly)
+    expect(find.text('Notifications'), findsOneWidget);
     expect(find.text('Allow Alerts'), findsOneWidget);
     expect(find.text('Test Alert'), findsNothing);
     expect(find.text('Allow Exact-Time Alarms'), findsOneWidget);
 
-    // Scroll Settings so Add AI Key is centered in viewport, then open AI Key dialog
+    // Backup & Restore section
     await tester.scrollUntilVisible(
-      find.text('Add AI Key'),
+      find.text('BACKUP & RESTORE'),
       250,
       scrollable: find.byType(Scrollable).last,
     );
     await Scrollable.ensureVisible(
-      tester.element(find.text('Add AI Key').last),
-      alignment: 0.5,
+      tester.element(find.text('BACKUP & RESTORE')),
+      alignment: 0.1,
     );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Add AI Key').last);
-    await tester.pumpAndSettle();
+    await settle(tester);
+    expect(find.text('BACKUP & RESTORE'), findsOneWidget);
+    expect(find.text('Auto-backup (every change & hourly)'), findsOneWidget);
+    expect(find.text('Save Backup'), findsOneWidget);
+    expect(find.text('Restore'), findsOneWidget);
+    expect(find.text('Save to Google Drive'), findsOneWidget);
+
+    // Support & Data section has collapsible Built-in Tools
+    await tester.scrollUntilVisible(
+      find.text('Built-in Tools'),
+      250,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await settle(tester);
+    expect(find.text('SUPPORT & DATA'), findsOneWidget);
+    expect(find.text('Built-in Tools'), findsOneWidget);
+
+    // Scroll back up to AI Planner and open AI Key dialog
+    await tester.drag(find.byType(ListView).last, const Offset(0, 600));
+    await settle(tester);
+    await tester.tap(find.text('Add AI Key'));
+    await settle(tester);
     expect(find.text('Get your Gemini API key'), findsOneWidget);
+
+    // Flush debounced auto-backup timer before test completes
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('Fresh reinstall detects local backup before name prompt and restores everything', (tester) async {
+    final sampleMission = await AgentXEngine.createMission(
+      goal: 'Plan Goa trip in 3 days',
+      horizonDays: 3,
+    );
+    localBackupJson = jsonEncode({
+      'format': 'agentx-backup-v1',
+      'exportedAt': '2027-01-01T10:00:00Z',
+      'userName': 'Shyam',
+      'themeMode': 'light',
+      'autoDailyBackup': true,
+      'hasSeededDemo': true,
+      'selectedMissionId': sampleMission.id,
+      'missions': [sampleMission.toJson()],
+      'checklistState': {},
+      'quizAnswers': {},
+    });
+
+    await tester.pumpWidget(const AgentXApp());
+    await settle(tester);
+
+    // Backup Found appears FIRST — NEVER asks for name first
+    expect(find.text('Backup Found'), findsOneWidget);
+    expect(find.text('Welcome to AgentX'), findsNothing);
+    expect(find.text('Shyam'), findsOneWidget);
+    expect(find.textContaining('1 mission saved'), findsOneWidget);
+
+    // Tap Restore My Data → restores name, theme, and missions seamlessly
+    await tester.tap(find.text('Restore My Data'));
+    await settle(tester);
+
+    // Dismiss optional notification prompt if shown
+    if (find.text('Enable Task Reminders?').evaluate().isNotEmpty) {
+      await tester.tap(find.text('Not Now'));
+      await settle(tester);
+    }
+
+    expect(find.text('Hey Shyam'), findsOneWidget);
+    expect(find.text(sampleMission.title), findsAtLeastNWidgets(1));
+    expect(agentXTheme.value, 'light');
+    expect(agentXDarkMode.value, isFalse);
   });
 
   test('Professional reminder copy, voice goal parser & command router', () async {
@@ -197,10 +293,38 @@ void main() {
     expect(parsed.focusStyle, 'Exam Prep');
 
     expect((await AgentXEngine.interpretVoiceCommand('Switch to light mode')).action, 'switch_theme');
+    expect((await AgentXEngine.interpretVoiceCommand('Switch to graphite')).target, 'graphite');
+    expect((await AgentXEngine.interpretVoiceCommand('Switch to dusk')).target, 'dusk');
     expect((await AgentXEngine.interpretVoiceCommand('Add task revise SQL joins')).action, 'add_task');
     expect((await AgentXEngine.interpretVoiceCommand('Mark task 1 done')).action, 'complete_task');
     expect((await AgentXEngine.interpretVoiceCommand('Save backup to Google Drive')).action, 'backup_drive');
     expect((await AgentXEngine.interpretVoiceCommand('Remind me about quiz in 2 hours')).offsetMinutes, 120);
+    expect((await AgentXEngine.interpretVoiceCommand('Remind me about flights in 1 minute')).offsetMinutes, 1);
     expect((await AgentXEngine.interpretVoiceCommand('Open help')).action, 'open_help');
+    expect((await AgentXEngine.interpretVoiceCommand('Run all pending')).action, 'run_all_pending');
+    expect((await AgentXEngine.interpretVoiceCommand('Open Goa mission')).action, 'switch_mission');
+    expect((await AgentXEngine.interpretVoiceCommand('Show plan and tools')).action, 'execute_section');
+    expect((await AgentXEngine.interpretVoiceCommand('Turn off auto backup')).action, 'toggle_auto_backup');
+    expect((await AgentXEngine.interpretVoiceCommand('Call me Rahul')).action, 'rename_user');
+    expect((await AgentXEngine.interpretVoiceCommand('Add task 2 to calendar')).action, 'add_to_calendar');
+    expect((await AgentXEngine.interpretVoiceCommand('Open API key')).action, 'open_api_key');
+
+    // Multi-step chained commands execute sequentially
+    final chain = await AgentXEngine.interpretVoiceCommands(
+      'Add task pack charger and switch to light mode and remind me about charger in 30 minutes',
+    );
+    expect(chain.length, 3);
+    expect(chain[0].action, 'add_task');
+    expect(chain[1].action, 'switch_theme');
+    expect(chain[1].target, 'light');
+    expect(chain[2].action, 'set_reminder');
+    expect(chain[2].offsetMinutes, 30);
+
+    // Normal compound goal stays ONE create_mission
+    final singleGoal = await AgentXEngine.interpretVoiceCommands(
+      'Learn Python and SQL in 5 days',
+    );
+    expect(singleGoal.length, 1);
+    expect(singleGoal.first.action, 'create_mission');
   });
 }

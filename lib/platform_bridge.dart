@@ -37,6 +37,30 @@ class PlatformBridge {
     }
   }
 
+  static Future<String?> checkLocalBackup() async {
+    try {
+      return await _channel
+          .invokeMethod<String>('checkLocalBackup')
+          .timeout(const Duration(seconds: 2), onTimeout: () => null);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> setAutoBackupEnabled(bool enabled) async {
+    try {
+      await _channel.invokeMethod('setAutoBackupEnabled', {'enabled': enabled});
+    } catch (_) {}
+  }
+
+  static Future<String?> getLastBackupLabel() async {
+    try {
+      return await _channel.invokeMethod<String>('getLastBackupLabel');
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<String?> shareBackupToDrive(String jsonData) async {
     try {
       return await _channel.invokeMethod<String>(

@@ -207,10 +207,10 @@ String _buildIcs({
 
 class AgentXEngine {
   static const List<String> _preferredModels = [
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
     'gemini-2.5-flash-lite',
-    'gemini-2.5-flash',
-    'gemini-flash-latest',
-    'gemini-2.0-flash',
+    'gemini-3.6-flash',
   ];
 
   static String? _cachedWorkingModel;
@@ -341,7 +341,7 @@ class AgentXEngine {
               ]
             }
           ],
-          'generationConfig': {'maxOutputTokens': 8},
+          'generationConfig': {'maxOutputTokens': 16},
         }));
         final resp = await req.close().timeout(const Duration(seconds: 8));
         final bodyStr = await resp.transform(utf8.decoder).join();
@@ -391,7 +391,7 @@ class AgentXEngine {
               ]
             }
           ],
-          'generationConfig': {'maxOutputTokens': 8},
+          'generationConfig': {'maxOutputTokens': 16},
         }));
         final resp = await req.close().timeout(const Duration(seconds: 8));
         final bodyStr = await resp.transform(utf8.decoder).join();
@@ -477,8 +477,7 @@ Do not mention any AI model or vendor name.
             }
           ],
           'generationConfig': {
-            'temperature': 0.35,
-            'maxOutputTokens': 320,
+            'maxOutputTokens': 450,
           },
         }));
         final resp = await req.close().timeout(const Duration(seconds: 8));
@@ -626,7 +625,7 @@ Only reference real features that exist in AgentX:
   * Three-dots menu also has Open details, Set reminder (due time + tailored professional notifications that auto-cancel on completion/delete), and Add to calendar.
   * Report section exports a styled A4 PDF report.
 - Activity tab: Productivity Insights card (completion rate, peak window, strongest task type, coaching tip fed into future plans) plus filterable activity log.
-- Settings tab: Dark / Light toggle (strictly two options), Backup & Restore (Save Backup to Downloads/AgentX/agentx_backup.json, Save to Google Drive export, Restore file picker, Daily auto-backup toggle, and Android Auto Backup), Notifications (Allow Alerts and Allow Exact-Time Alarms — no Test Alert button), Your Name editor, Help Assistant, Clear All Missions warning dialog, and AI Key setup (with a "Get your Gemini API key" link right below Test Connection).
+- Settings tab: Dark / Light toggle (strictly two options), Backup & Restore (Save Backup to Downloads/AgentX/agentx_backup.json, Save to Google Drive export, Restore file picker, Auto-backup on every change & hourly toggle, pre-onboarding Backup Found restore screen, and Android Auto Backup), Notifications (Allow Alerts and Allow Exact-Time Alarms — no Test Alert button), Your Name editor, Help Assistant, Clear All Missions warning dialog, and AI Key setup (with a "Get your Gemini API key" link right below Test Connection).
 - Horizontal swiping switches smoothly between Missions, Execute, Activity, and Settings tabs.
 - Do not mention underlying vendor/model names unless answering specifically where to obtain an API key (Settings -> Add AI Key -> Get your Gemini API key).
 
@@ -654,8 +653,7 @@ Question: "$q"
             }
           ],
           'generationConfig': {
-            'temperature': 0.35,
-            'maxOutputTokens': 220,
+            'maxOutputTokens': 300,
           },
         }));
         final resp = await req.close().timeout(const Duration(seconds: 9));
@@ -686,13 +684,13 @@ Question: "$q"
   static String _offlineAppHelp(String question) {
     final l = question.toLowerCase();
     if (l.contains('swipe') || l.contains('gesture') || l.contains('delete') || l.contains('complete')) {
-      return 'In the Execute checklist, swipe RIGHT on any task to mark it completed (or pending), and swipe LEFT to delete it with a confirmation dialog and Undo. You can also swipe horizontally between the Missions, Execute, Activity, and Settings tabs.';
+      return 'In the Execute checklist, swipe RIGHT on any task to mark it completed (or pending), and swipe LEFT to delete it immediately with Undo. Long-press a task (or tap three dots → Delete task) if you want a confirmation dialog. Swipe anywhere outside a task card to switch tabs.';
     }
-    if (l.contains('voice') || l.contains('mic') || l.contains('speak')) {
-      return 'Tap the mic button next to New Goal on the Missions tab to speak your goal, timeline, daily time, level, and focus — AgentX automatically parses it and builds your plan. You can also tap the mic icon inside the New Goal text box to fill details before submitting.';
+    if (l.contains('voice') || l.contains('mic') || l.contains('speak') || l.contains('automat')) {
+      return 'Tap the bottom-middle mic button (just left of New Goal, or bottom-right on other tabs) to control the whole app by voice. Say single or multi-step instructions like: "Add task pack charger and remind me in 2 hours", "Switch to light mode", "Open Goa mission", "Mark task 1 done", "Delete task 2", "Run all pending", "Save backup to Google Drive", "Export PDF", "Call me Shyam", or describe any new goal to plan automatically.';
     }
     if (l.contains('drive') || l.contains('backup') || l.contains('restore') || l.contains('cloud')) {
-      return 'Go to Settings → Backup & Restore. You have both local and cloud options: Save Backup writes Downloads/AgentX/agentx_backup.json (with an optional Daily auto-backup toggle), Android Auto Backup saves app state to your Google account, and Save to Google Drive exports agentx_backup.json directly to Drive. Tap Restore anytime to load a saved backup file.';
+      return 'Go to Settings → Backup & Restore. AgentX updates Downloads/AgentX/agentx_backup.json automatically after every change and every hour (toggleable via Auto-backup). Android Auto Backup also backs up state to your Google account, and Save to Google Drive exports directly to Drive. On a fresh reinstall, AgentX checks for a local backup before asking your name — or tap "Already used AgentX? Restore Backup" on the welcome screen.';
     }
     if (l.contains('remind') || l.contains('notif') || l.contains('alarm') || l.contains('calendar') || l.contains('due')) {
       return 'Open any task\'s three-dots menu and tap Set reminder to choose a deadline. AgentX sends a tailored, professional notification if the task is still pending when time is up, and cancels it automatically when completed or deleted. Tap Add to calendar in the same menu to create a calendar event.';
@@ -771,8 +769,7 @@ Never mention any AI model or vendor name.
             }
           ],
           'generationConfig': {
-            'temperature': 0.5,
-            'maxOutputTokens': 120,
+            'maxOutputTokens': 200,
             'responseMimeType': 'application/json',
           },
         }));
@@ -910,22 +907,54 @@ Never mention any AI model or vendor name.
     );
   }
 
-  /// Interprets any spoken instruction into a structured AgentX command.
-  /// Checks fast deterministic rules first, optionally refines with the
-  /// configured API key for ambiguous instructions, and defaults to creating a goal.
+  /// Interprets a spoken instruction into a single primary AgentX command.
   static Future<VoiceCommand> interpretVoiceCommand(
     String spoken, {
     String? geminiApiKey,
+    List<String> missionTitles = const [],
+    List<String> activeTaskTitles = const [],
+  }) async {
+    final list = await interpretVoiceCommands(
+      spoken,
+      geminiApiKey: geminiApiKey,
+      missionTitles: missionTitles,
+      activeTaskTitles: activeTaskTitles,
+    );
+    return list.isNotEmpty
+        ? list.first
+        : VoiceCommand(action: 'create_mission', query: spoken.trim());
+  }
+
+  /// Interprets any single or multi-step spoken instruction into an ordered list
+  /// of AgentX commands covering every control in the app.
+  /// Checks fast deterministic rules first (including safe multi-step splitting),
+  /// then uses Gemini 3.5 Flash-Lite for natural/ambiguous instructions when a
+  /// key is configured, and falls back cleanly to creating a new goal.
+  static Future<List<VoiceCommand>> interpretVoiceCommands(
+    String spoken, {
+    String? geminiApiKey,
+    List<String> missionTitles = const [],
     List<String> activeTaskTitles = const [],
   }) async {
     final text = spoken.trim();
-    final local = _parseLocalVoiceCommand(text);
-    // High-confidence direct commands execute instantly without waiting for network
-    if (local.action != 'create_mission') return local;
+    if (text.isEmpty) return const [];
+
+    // Fast path: check single direct command or safe multi-step split
+    final localChain = _parseLocalVoiceCommandChain(text);
+    final allConcrete =
+        localChain.isNotEmpty && localChain.every((c) => c.action != 'create_mission');
+    if (allConcrete) return localChain;
 
     final apiKey = (geminiApiKey ?? '').trim();
-    if (apiKey.isEmpty) return local;
+    if (apiKey.isEmpty) return localChain;
 
+    final missionList = missionTitles.isEmpty
+        ? 'none'
+        : missionTitles
+            .asMap()
+            .entries
+            .map((e) => '${e.key + 1}. ${e.value}')
+            .join('; ');
     final taskList = activeTaskTitles.isEmpty
         ? 'none'
         : activeTaskTitles
@@ -935,30 +964,81 @@ Never mention any AI model or vendor name.
             .join('; ');
 
     final prompt = '''
-Classify the user's spoken instruction for the AgentX Android app into ONE JSON object.
+You are the voice automation controller for the AgentX Android app.
+Convert the user's spoken instruction into an ordered JSON array of 1 to 5 commands to execute automatically.
+
 Allowed "action" values:
-- "create_mission" (user wants a new goal/plan/schedule)
-- "add_task" (user wants to add one task to current mission)
-- "complete_task" (user wants to mark/tick a task done)
-- "uncomplete_task" (user wants to reopen/undo a completed task)
-- "delete_task" (user wants to remove/delete a task)
-- "set_reminder" (user wants to be reminded about a task in X minutes/hours)
-- "switch_theme" (target: "dark" or "light")
+- "create_mission" (query: goal text)
+- "switch_mission" (query: mission title or number)
+- "delete_mission" (query: mission title or number, or empty for active)
+- "clear_all_missions"
+- "run_all_pending" (execute & verify all pending tasks in active mission)
+- "adapt_mission" (revise remaining tasks into catch-up mode)
+- "add_task" (query: task title)
+- "open_task" (query: task title or number — opens detailed Action Guide)
+- "complete_task" (query: task title or number)
+- "uncomplete_task" (query: task title or number)
+- "delete_task" (query: task title or number)
+- "set_reminder" (query: task title or number, offsetMinutes: integer >= 1)
+- "clear_reminder" (query: task title or number)
+- "add_to_calendar" (query: task title or number)
+- "switch_theme" (target: "dark", "light", "graphite", or "dusk")
 - "navigate_tab" (target: "missions", "execute", "activity", or "settings")
+- "execute_section" (target: "checklist", "plan", or "report")
+- "log_filter" (target: "ALL", "PLAN", "EXECUTE", "VERIFY", or "ADAPT")
 - "backup_local"
 - "backup_drive"
+- "restore_backup"
+- "toggle_auto_backup" (target: "on" or "off")
 - "export_pdf"
+- "share_summary"
+- "rename_user" (query: new name)
+- "open_api_key"
+- "allow_notifications"
+- "exact_alarm_settings"
 - "open_help"
 
+Existing missions: $missionList
 Active mission tasks: $taskList
 Spoken instruction: "$text"
 
-Return ONLY strict JSON:
-{"action":"...","query":"<task title, goal text, or empty>","target":"<dark|light|missions|execute|activity|settings or empty>","offsetMinutes":60}
+Return ONLY strict JSON with key "commands":
+{"commands":[{"action":"...","query":"...","target":"...","offsetMinutes":60}]}
 ''';
 
-    final candidates = _fastCandidates(apiKey);
+    const allowed = {
+      'create_mission',
+      'switch_mission',
+      'delete_mission',
+      'clear_all_missions',
+      'run_all_pending',
+      'adapt_mission',
+      'add_task',
+      'open_task',
+      'complete_task',
+      'uncomplete_task',
+      'delete_task',
+      'set_reminder',
+      'clear_reminder',
+      'add_to_calendar',
+      'switch_theme',
+      'navigate_tab',
+      'execute_section',
+      'log_filter',
+      'backup_local',
+      'backup_drive',
+      'restore_backup',
+      'toggle_auto_backup',
+      'export_pdf',
+      'share_summary',
+      'rename_user',
+      'open_api_key',
+      'allow_notifications',
+      'exact_alarm_settings',
+      'open_help',
+    };
 
+    final candidates = _fastCandidates(apiKey);
     for (final model in candidates) {
       HttpClient? client;
       try {
@@ -978,12 +1058,11 @@ Return ONLY strict JSON:
             }
           ],
           'generationConfig': {
-            'temperature': 0.1,
-            'maxOutputTokens': 120,
+            'maxOutputTokens': 320,
             'responseMimeType': 'application/json',
           },
         }));
-        final resp = await req.close().timeout(const Duration(seconds: 6));
+        final resp = await req.close().timeout(const Duration(seconds: 7));
         if (resp.statusCode != 200) continue;
         final bodyStr = await resp.transform(utf8.decoder).join();
         final decoded = jsonDecode(bodyStr) as Map<String, dynamic>;
@@ -997,57 +1076,84 @@ Return ONLY strict JSON:
         final cleaned = rawText
             .replaceAll(RegExp(r'^```json\s*|\s*```$'), '')
             .trim();
-        final parsed = jsonDecode(cleaned) as Map<String, dynamic>;
-        final action = (parsed['action']?.toString() ?? 'create_mission').trim();
-        const allowed = {
-          'create_mission',
-          'add_task',
-          'complete_task',
-          'uncomplete_task',
-          'delete_task',
-          'set_reminder',
-          'switch_theme',
-          'navigate_tab',
-          'backup_local',
-          'backup_drive',
-          'export_pdf',
-          'open_help',
-        };
-        if (!allowed.contains(action)) continue;
-        final query = (parsed['query']?.toString() ?? '').trim();
-        final target = (parsed['target']?.toString() ?? '').trim().toLowerCase();
-        final offsetMin = _toInt(parsed['offsetMinutes'], 60).clamp(5, 10080);
-        if (action == 'create_mission') {
-          final goalSpec = parseVoiceGoal(query.isNotEmpty ? query : text);
-          return VoiceCommand(
-            action: 'create_mission',
-            query: goalSpec.goal,
-            horizonDays: goalSpec.horizonDays,
-            dailyMinutes: goalSpec.dailyMinutes,
-            skillLevel: goalSpec.skillLevel,
-            focusStyle: goalSpec.focusStyle,
-          );
+        final parsedAny = jsonDecode(cleaned);
+        final rawList = parsedAny is Map
+            ? (parsedAny['commands'] as List<dynamic>? ??
+                (parsedAny.containsKey('action') ? [parsedAny] : []))
+            : (parsedAny is List ? parsedAny : <dynamic>[]);
+
+        final results = <VoiceCommand>[];
+        for (final item in rawList) {
+          if (item is! Map) continue;
+          final action = (item['action']?.toString() ?? '').trim();
+          if (!allowed.contains(action)) continue;
+          final query = (item['query']?.toString() ?? '').trim();
+          final target = (item['target']?.toString() ?? '').trim();
+          final offsetMin = _toInt(item['offsetMinutes'], 60).clamp(1, 10080);
+          if (action == 'create_mission') {
+            final goalSpec = parseVoiceGoal(query.isNotEmpty ? query : text);
+            results.add(VoiceCommand(
+              action: 'create_mission',
+              query: goalSpec.goal,
+              horizonDays: goalSpec.horizonDays,
+              dailyMinutes: goalSpec.dailyMinutes,
+              skillLevel: goalSpec.skillLevel,
+              focusStyle: goalSpec.focusStyle,
+            ));
+          } else {
+            results.add(VoiceCommand(
+              action: action,
+              query: query,
+              target: action == 'log_filter'
+                  ? target.toUpperCase()
+                  : target.toLowerCase(),
+              offsetMinutes: offsetMin,
+            ));
+          }
         }
-        _rememberWorkingModel(apiKey, model);
-        return VoiceCommand(
-          action: action,
-          query: query,
-          target: target,
-          offsetMinutes: offsetMin,
-        );
+        if (results.isNotEmpty) {
+          _rememberWorkingModel(apiKey, model);
+          return results.take(5).toList();
+        }
       } catch (_) {
-        // Fall through to local goal parse
+        // Fall through cleanly to local command chain
       } finally {
         client?.close(force: true);
       }
     }
-    return local;
+    return localChain;
+  }
+
+  static List<VoiceCommand> _parseLocalVoiceCommandChain(String text) {
+    final single = _parseLocalVoiceCommand(text);
+    // Split on explicit sequence connectors when every segment is a direct app action
+    final segments = text
+        .split(RegExp(r'\s*(?:,\s*then|\band then\b|\bthen\b|;|\band\b)\s*', caseSensitive: false))
+        .map((s) => s.trim())
+        .where((s) => s.length >= 2)
+        .toList();
+
+    if (segments.length >= 2 && segments.length <= 5) {
+      final parsed = segments.map(_parseLocalVoiceCommand).toList();
+      final concreteCount = parsed.where((c) => c.action != 'create_mission').length;
+      if (concreteCount == parsed.length ||
+          (concreteCount >= 1 && RegExp(r'\b(then|;)\b', caseSensitive: false).hasMatch(text))) {
+        return parsed;
+      }
+    }
+    return [single];
   }
 
   static VoiceCommand _parseLocalVoiceCommand(String text) {
     final lower = text.toLowerCase().trim();
 
     // Theme switches
+    if (lower.contains('graphite') || lower.contains('copper')) {
+      return const VoiceCommand(action: 'switch_theme', target: 'graphite');
+    }
+    if (lower.contains('dusk') || lower.contains('plum') || lower.contains('purple')) {
+      return const VoiceCommand(action: 'switch_theme', target: 'dusk');
+    }
     if (lower.contains('light mode') || lower.contains('light theme') || lower == 'go light') {
       return const VoiceCommand(action: 'switch_theme', target: 'light');
     }
@@ -1055,7 +1161,20 @@ Return ONLY strict JSON:
       return const VoiceCommand(action: 'switch_theme', target: 'dark');
     }
 
-    // Backups & export
+    // Backups & restore
+    if ((lower.contains('enable') || lower.contains('turn on') || lower.contains('start')) &&
+        lower.contains('auto') &&
+        lower.contains('backup')) {
+      return const VoiceCommand(action: 'toggle_auto_backup', target: 'on');
+    }
+    if ((lower.contains('disable') || lower.contains('turn off') || lower.contains('stop')) &&
+        lower.contains('auto') &&
+        lower.contains('backup')) {
+      return const VoiceCommand(action: 'toggle_auto_backup', target: 'off');
+    }
+    if (lower.contains('restore') && (lower.contains('backup') || lower.contains('data'))) {
+      return const VoiceCommand(action: 'restore_backup');
+    }
     if ((lower.contains('drive') || lower.contains('cloud')) &&
         (lower.contains('backup') || lower.contains('back up') || lower.contains('save'))) {
       return const VoiceCommand(action: 'backup_drive');
@@ -1063,11 +1182,33 @@ Return ONLY strict JSON:
     if (lower.contains('backup') || lower.contains('back up')) {
       return const VoiceCommand(action: 'backup_local');
     }
+
+    // Reports & sharing
     if (lower.contains('pdf') || lower.contains('export report') || lower.contains('share report')) {
       return const VoiceCommand(action: 'export_pdf');
     }
+    if (lower.contains('share summary') || lower.contains('share mission')) {
+      return const VoiceCommand(action: 'share_summary');
+    }
 
-    // Help assistant
+    // Profile, API key, Notifications, Help
+    final renameMatch = RegExp(
+      r'^(?:change my name to|rename me to|call me|set my name to)\s+(.+)$',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (renameMatch != null) {
+      return VoiceCommand(action: 'rename_user', query: renameMatch.group(1)!.trim());
+    }
+    if (lower.contains('api key') || lower.contains('ai key') || lower.contains('ai setup')) {
+      return const VoiceCommand(action: 'open_api_key');
+    }
+    if (lower.contains('exact alarm')) {
+      return const VoiceCommand(action: 'exact_alarm_settings');
+    }
+    if ((lower.contains('allow') || lower.contains('enable') || lower.contains('turn on') || lower.contains('open')) &&
+        (lower.contains('notification') || lower.contains('alert'))) {
+      return const VoiceCommand(action: 'allow_notifications');
+    }
     if (lower.contains('open help') ||
         lower.contains('help me') ||
         lower == 'help' ||
@@ -1076,7 +1217,26 @@ Return ONLY strict JSON:
       return const VoiceCommand(action: 'open_help');
     }
 
-    // Navigation
+    // Activity filters
+    for (final stage in ['PLAN', 'EXECUTE', 'VERIFY', 'ADAPT']) {
+      if (lower.contains('filter ${stage.toLowerCase()}') ||
+          lower == 'show ${stage.toLowerCase()} logs') {
+        return VoiceCommand(action: 'log_filter', target: stage);
+      }
+    }
+    if (lower.contains('show all logs') || lower.contains('all activity')) {
+      return const VoiceCommand(action: 'log_filter', target: 'ALL');
+    }
+
+    // Execute sub-sections
+    if (RegExp(r'\b(show|open|go to)\s+(the\s+)?(plan and tools|plan & tools|tools)\b').hasMatch(lower)) {
+      return const VoiceCommand(action: 'execute_section', target: 'plan');
+    }
+    if (RegExp(r'\b(show|open|go to)\s+(the\s+)?report\b').hasMatch(lower)) {
+      return const VoiceCommand(action: 'execute_section', target: 'report');
+    }
+
+    // Tab navigation
     if (RegExp(r'\b(open|go to|show|switch to)\s+(the\s+)?settings\b').hasMatch(lower)) {
       return const VoiceCommand(action: 'navigate_tab', target: 'settings');
     }
@@ -1090,15 +1250,67 @@ Return ONLY strict JSON:
       return const VoiceCommand(action: 'navigate_tab', target: 'missions');
     }
 
-    // Reminders
+    // Mission-level automation
+    if (lower.contains('clear all missions') || lower.contains('delete all missions')) {
+      return const VoiceCommand(action: 'clear_all_missions');
+    }
+    if (lower.contains('run all') || lower.contains('complete all') || lower.contains('finish all pending')) {
+      return const VoiceCommand(action: 'run_all_pending');
+    }
+    if (lower.contains('fell behind') || lower.contains('adapt mission') || lower.contains('catch up plan')) {
+      return const VoiceCommand(action: 'adapt_mission');
+    }
+    final delMissionBefore = RegExp(
+      r'^(?:delete|remove)\s+(?:the\s+)?mission\s*(.*)$',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final delMissionAfter = RegExp(
+      r'^(?:delete|remove)\s+(?:the\s+)?(.+?)\s+mission$',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (delMissionBefore != null) {
+      return VoiceCommand(action: 'delete_mission', query: delMissionBefore.group(1)!.trim());
+    }
+    if (delMissionAfter != null) {
+      return VoiceCommand(action: 'delete_mission', query: delMissionAfter.group(1)!.trim());
+    }
+    final switchMissionBefore = RegExp(
+      r'^(?:open|switch to|select|show)\s+(?:the\s+)?mission\s+(.+)$',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final switchMissionAfter = RegExp(
+      r'^(?:open|switch to|select|show)\s+(?:the\s+)?(.+?)\s+mission$',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (switchMissionBefore != null) {
+      return VoiceCommand(action: 'switch_mission', query: switchMissionBefore.group(1)!.trim());
+    }
+    if (switchMissionAfter != null) {
+      return VoiceCommand(action: 'switch_mission', query: switchMissionAfter.group(1)!.trim());
+    }
+
+    // Calendar & Reminders
+    final calMatch = RegExp(
+      r'^add\s+(?:the\s+)?(?:task\s+)?(.+?)\s+to\s+(?:my\s+)?calendar$',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (calMatch != null) {
+      return VoiceCommand(action: 'add_to_calendar', query: calMatch.group(1)!.trim());
+    }
+    if (lower.startsWith('clear reminder') || lower.startsWith('remove reminder') || lower.startsWith('cancel reminder')) {
+      final q = text
+          .replaceFirst(RegExp(r'^(clear|remove|cancel)\s+reminder\s*(for|on|about)?\s*', caseSensitive: false), '')
+          .trim();
+      return VoiceCommand(action: 'clear_reminder', query: q);
+    }
     if (lower.startsWith('remind me') || lower.contains('set reminder') || lower.contains('set a reminder')) {
       int offsetMin = 60;
       final minMatch = RegExp(r'\bin\s+(\d+)\s*(min|mins|minute|minutes)\b').firstMatch(lower);
       final hrMatch = RegExp(r'\bin\s+(\d+(?:\.\d+)?)\s*(hr|hrs|hour|hours)\b').firstMatch(lower);
       if (minMatch != null) {
-        offsetMin = (int.tryParse(minMatch.group(1)!) ?? 60).clamp(5, 10080);
+        offsetMin = (int.tryParse(minMatch.group(1)!) ?? 60).clamp(1, 10080);
       } else if (hrMatch != null) {
-        offsetMin = ((double.tryParse(hrMatch.group(1)!) ?? 1) * 60).round().clamp(5, 10080);
+        offsetMin = ((double.tryParse(hrMatch.group(1)!) ?? 1) * 60).round().clamp(1, 10080);
       } else if (lower.contains('tomorrow')) {
         offsetMin = 24 * 60;
       }
@@ -1112,6 +1324,15 @@ Return ONLY strict JSON:
         query: query,
         offsetMinutes: offsetMin,
       );
+    }
+
+    // Task details / Action Guide
+    final openTaskMatch = RegExp(
+      r'^(?:open|show|view|details?\s+for|guide\s+for)\s+(?:the\s+)?task\s+(.+)$',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (openTaskMatch != null) {
+      return VoiceCommand(action: 'open_task', query: openTaskMatch.group(1)!.trim());
     }
 
     // Add task to current mission
@@ -1573,7 +1794,6 @@ Make every step genuinely useful, realistic for $dailyMinutes minutes/day, and t
             }
           ],
           'generationConfig': {
-            'temperature': 0.35,
             'responseMimeType': 'application/json',
           },
         }));

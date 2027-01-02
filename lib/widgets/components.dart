@@ -965,3 +965,251 @@ class _AgentXPulseDotsState extends State<AgentXPulseDots>
   }
 }
 
+/// Animated matte-emerald acoustic orb button for AgentX full-app voice control.
+/// Replaces the plain mic glyph with a living 5-bar waveform, rotating orbital
+/// sweep arc, and breathing pulse ring that speeds up while actively listening.
+class AgentXVoiceOrb extends StatefulWidget {
+  final VoidCallback? onPressed;
+  final bool isActive;
+  final String tooltip;
+  final double size;
+
+  const AgentXVoiceOrb({
+    super.key,
+    required this.onPressed,
+    this.isActive = false,
+    this.tooltip = 'Voice command',
+    this.size = 56,
+  });
+
+  @override
+  State<AgentXVoiceOrb> createState() => _AgentXVoiceOrbState();
+}
+
+class _AgentXVoiceOrbState extends State<AgentXVoiceOrb>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  bool _pressed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: Duration(milliseconds: widget.isActive ? 1400 : 2800),
+    )..repeat();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disable = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (disable && _ctrl.isAnimating) {
+      _ctrl.stop();
+    } else if (!disable && !_ctrl.isAnimating) {
+      _ctrl.repeat();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant AgentXVoiceOrb oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isActive != widget.isActive) {
+      _ctrl.duration = Duration(milliseconds: widget.isActive ? 1400 : 2800);
+      final disable = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      if (!disable && !_ctrl.isAnimating) _ctrl.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onPressed != null;
+    final outer = widget.size + 10;
+
+    return Tooltip(
+      message: widget.tooltip,
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        label: widget.tooltip,
+        child: GestureDetector(
+          onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
+          onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
+          onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
+          onTap: widget.onPressed,
+          child: AnimatedScale(
+            scale: _pressed ? 0.92 : (widget.isActive ? 1.05 : 1.0),
+            duration: const Duration(milliseconds: 140),
+            curve: Curves.easeOutCubic,
+            child: AnimatedBuilder(
+              animation: _ctrl,
+              builder: (context, _) {
+                final t = _ctrl.value;
+                return SizedBox(
+                  width: outer,
+                  height: outer,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      CustomPaint(
+                        size: Size(outer, outer),
+                        painter: _VoiceOrbPainter(
+                          phase: t,
+                          isActive: widget.isActive,
+                          accent: AgentXColors.cyan,
+                          secondary: AgentXColors.verified,
+                          orbFill: widget.isActive
+                              ? AgentXColors.cyan.withValues(alpha: 0.20)
+                              : AgentXColors.elevated,
+                          borderColor: AgentXColors.border,
+                        ),
+                      ),
+                      SizedBox(
+                        width: widget.size * 0.50,
+                        height: widget.size * 0.44,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: List.generate(5, (i) {
+                            const weights = [0.48, 0.78, 1.0, 0.78, 0.48];
+                            final offset = i * 0.16;
+                            final wave = 0.5 +
+                                0.5 * math.sin((t + offset) * 2 * math.pi);
+                            final minH = widget.isActive ? 0.30 : 0.24;
+                            final maxH = widget.isActive
+                                ? weights[i]
+                                : weights[i] * 0.80;
+                            final hFrac = minH + (maxH - minH) * wave;
+                            final barColor = (i == 2 || widget.isActive)
+                                ? AgentXColors.cyan
+                                : AgentXColors.verified
+                                    .withValues(alpha: 0.85);
+                            return AnimatedContainer(
+                              duration: const Duration(milliseconds: 90),
+                              width: 3.1,
+                              height: (widget.size * 0.42) * hFrac,
+                              decoration: BoxDecoration(
+                                color: enabled
+                                    ? barColor
+                                    : AgentXColors.textMuted
+                                        .withValues(alpha: 0.5),
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                            );
+                          }),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VoiceOrbPainter extends CustomPainter {
+  final double phase;
+  final bool isActive;
+  final Color accent;
+  final Color secondary;
+  final Color orbFill;
+  final Color borderColor;
+
+  _VoiceOrbPainter({
+    required this.phase,
+    required this.isActive,
+    required this.accent,
+    required this.secondary,
+    required this.orbFill,
+    required this.borderColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final baseR = (size.width - 10) / 2;
+
+    final pulseR = baseR + (phase * 5.0);
+    final pulseAlpha = (1.0 - phase) * (isActive ? 0.55 : 0.26);
+    canvas.drawCircle(
+      center,
+      pulseR,
+      Paint()
+        ..color = accent.withValues(alpha: pulseAlpha)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = isActive ? 1.8 : 1.2,
+    );
+
+    canvas.drawCircle(
+      center,
+      baseR,
+      Paint()..color = orbFill,
+    );
+
+    canvas.drawCircle(
+      center,
+      baseR,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            accent.withValues(alpha: isActive ? 0.22 : 0.11),
+            Colors.transparent,
+          ],
+        ).createShader(Rect.fromCircle(center: center, radius: baseR)),
+    );
+
+    canvas.drawCircle(
+      center,
+      baseR,
+      Paint()
+        ..color = borderColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0,
+    );
+
+    final rect = Rect.fromCircle(center: center, radius: baseR);
+    final angle = phase * 2 * math.pi;
+
+    canvas.drawArc(
+      rect,
+      angle,
+      math.pi * (isActive ? 0.95 : 0.62),
+      false,
+      Paint()
+        ..color = accent.withValues(alpha: isActive ? 0.95 : 0.78)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = isActive ? 2.4 : 1.9
+        ..strokeCap = StrokeCap.round,
+    );
+
+    canvas.drawArc(
+      rect,
+      angle + math.pi,
+      math.pi * (isActive ? 0.55 : 0.34),
+      false,
+      Paint()
+        ..color = secondary.withValues(alpha: isActive ? 0.75 : 0.50)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = isActive ? 2.0 : 1.5
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _VoiceOrbPainter old) =>
+      old.phase != phase ||
+      old.isActive != isActive ||
+      old.accent != accent ||
+      old.orbFill != orbFill;
+}
+

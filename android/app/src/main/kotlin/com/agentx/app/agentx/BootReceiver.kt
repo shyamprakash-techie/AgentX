@@ -5,7 +5,8 @@ import android.content.Context
 import android.content.Intent
 
 /**
- * Re-schedules pending AgentX task reminders after a device reboot or app update.
+ * Re-schedules pending AgentX task reminders and hourly backups after a device
+ * reboot or app update.
  */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -13,6 +14,7 @@ class BootReceiver : BroadcastReceiver() {
             intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
         ) {
             ReminderReceiver.rescheduleAllPending(context)
+            BackupReceiver.scheduleHourly(context)
         }
     }
 }

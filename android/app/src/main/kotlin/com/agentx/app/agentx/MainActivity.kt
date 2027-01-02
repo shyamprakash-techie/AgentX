@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlarmManager
 import android.app.PendingIntent
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -16,9 +15,8 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.provider.CalendarContract
-import android.provider.MediaStore
+import android.provider.DocumentsContract
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.text.TextPaint
@@ -47,6 +45,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         ReminderReceiver.ensureChannel(this)
+        BackupReceiver.scheduleHourly(this)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
@@ -78,11 +77,29 @@ class MainActivity : FlutterActivity() {
                     "saveBackup" -> {
                         try {
                             val data = call.argument<String>("data") ?: "{}"
-                            val savedPath = writeLocalBackupFile(data)
+                            val savedPath = BackupReceiver.writeBackupToStorage(this, data)
                             result.success(savedPath)
                         } catch (e: Exception) {
                             result.error("BACKUP_ERROR", e.message, null)
                         }
+                    }
+
+                    "checkLocalBackup" -> {
+                        try {
+                            result.success(BackupReceiver.findLocalBackup(this))
+                        } catch (_: Exception) {
+                            result.success(null)
+                        }
+                    }
+
+                    "setAutoBackupEnabled" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: true
+                        BackupReceiver.setAutoEnabled(this, enabled)
+                        result.success(true)
+                    }
+
+                    "getLastBackupLabel" -> {
+                        result.success(BackupReceiver.getLastBackupLabel(this))
                     }
 
                     "shareBackupToDrive" -> {
@@ -132,6 +149,12 @@ class MainActivity : FlutterActivity() {
                                     Intent.EXTRA_MIME_TYPES,
                                     arrayOf("application/json", "text/plain", "application/octet-stream")
                                 )
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    putExtra(
+                                        DocumentsContract.EXTRA_INITIAL_URI,
+                                        Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload%2FAgentX")
+                                    )
+                                }
                             }
                             @Suppress("DEPRECATION")
                             startActivityForResult(intent, pickBackupRequestCode)
@@ -472,60 +495,6 @@ class MainActivity : FlutterActivity() {
         } catch (e: Exception) {
             callback.error("RESTORE_READ_ERROR", e.message, null)
         }
-    }
-
-    private fun writeLocalBackupFile(jsonData: String): String {
-        val fileName = "agentx_backup.json"
-        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/AgentX/"
-        val bytes = jsonData.toByteArray(Charsets.UTF_8)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val resolver = contentResolver
-            val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-
-            // Replace existing AgentX backup file cleanly to avoid cluttering Downloads
-            val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} = ?"
-            val selectionArgs = arrayOf(fileName, relativePath)
-            resolver.query(collection, arrayOf(MediaStore.MediaColumns._ID), selection, selectionArgs, null)
-                ?.use { cursor ->
-                    while (cursor.moveToNext()) {
-                        val id = cursor.getLong(0)
-                        val existingUri = Uri.withAppendedPath(collection, id.toString())
-                        resolver.delete(existingUri, null, null)
-                    }
-                }
-
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-
-            val targetUri = resolver.insert(collection, values)
-                ?: throw IllegalStateException("Could not create backup file in Downloads/AgentX")
-
-            resolver.openOutputStream(targetUri, "w")?.use { out ->
-                out.write(bytes)
-                out.flush()
-            } ?: throw IllegalStateException("Could not open backup output stream")
-
-            values.clear()
-            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(targetUri, values, null, null)
-            return "Downloads/AgentX/$fileName"
-        }
-
-        // Fallback for Android 7-9
-        @Suppress("DEPRECATION")
-        val dir = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "AgentX"
-        )
-        if (!dir.exists()) dir.mkdirs()
-        val file = File(dir, fileName)
-        file.writeBytes(bytes)
-        return "Downloads/AgentX/$fileName"
     }
 
     private fun wrapText(text: String, paint: Paint, maxWidth: Float): List<String> {
